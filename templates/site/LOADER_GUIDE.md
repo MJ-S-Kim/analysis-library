@@ -17,7 +17,8 @@
 |---|---|
 | `config.toml` | 경로와 컬럼 역할을 채움 |
 | `loader.py` | `CONFIG`와 맨 아래 실행 코드는 유지하고 두 함수의 `raise NotImplementedError(...)`를 구현 코드로 교체 |
-| `check_loader.py` | 고치지 않고 실행만 함 |
+| `check_loader.py` | 고치지 않고 실행만 함. 형식과 고유 키 검사 |
+| `check_quality.py` | 고치지 않고 실행만 함. 데이터 품질 점검 |
 
 `config.toml`은 UTF-8(BOM 없이)로 저장합니다. Windows 경로는 `/`로 구분하거나 작은따옴표로 감쌉니다. `[paths]`의 `extracted`는 복사한 폴더 기준 상대 경로입니다. 두 함수 모두 `CONFIG.parent / config["paths"]["extracted"]`를 사용합니다.
 
@@ -47,6 +48,7 @@
 5. **구현과 추출**: 작은 기간으로 먼저 시험합니다. `../shipcast/.venv/Scripts/python.exe loader.py`로 `extract`를 실행해 결과를 저장합니다. 전체 기간으로 넓히거나 원본, 추출 설정, 추출 코드가 바뀌면 다시 실행합니다. `load`는 저장된 결과만 읽습니다.
 6. **기록이 없는 기간의 뜻 확인**: 전체 기록의 첫 기간부터 마지막 기간까지 모든 계열에 같은 범위를 적용합니다. 신규 계열이 생기기 전이나 단종 후까지 포함해, 기록이 없는 기간을 모두 수요 0으로 봐도 되는지 사용자에게 묻습니다. 확인된 경우에만 `config.toml`의 `fill_value = 0` 주석을 풉니다.
 7. **검사**: `../shipcast/.venv/Scripts/python.exe check_loader.py`를 실행합니다. `freq`나 `fill_value`만 바꿨다면 추출을 반복할 필요 없이 이 단계부터 실행합니다.
+8. **품질 점검**: `config.toml`의 `[quality.*]`를 채우고 `../shipcast/.venv/Scripts/python.exe check_quality.py`를 실행합니다. `ok`가 아닌 항목을 번호, 컬럼, 건수로 사용자에게 보고합니다. `skipped`는 통과가 아니라 **확인하지 못했다**는 뜻이므로 이유와 함께 보고합니다. 번호의 뜻은 `shipcast/src/shipcast/quality/README.md`에 있습니다.
 
 ### 고유 키 정하기
 고유 키가 없으면 다음 단계로 넘어가지 않습니다. 같은 날짜, 품목, 수량의 행이 두 번 나왔을 때 두 번 일어난 거래인지 두 번 기록된 것인지는 키로만 구분할 수 있습니다.
@@ -69,7 +71,7 @@
 | Q104 | 키는 다른데 비교 값이 같은 행 중 첫 행을 뺀 나머지 | 정상일 수 있으므로 사용자가 확인 |
 
 ## 3. 원본이 여러 개일 때
-1. 연결 키와 관계(1:1, N:1, 1:N, N:M)를 먼저 확인합니다. pandas는 양쪽 키가 모두 결측이어도 연결하므로 미리 확인합니다.
+1. 연결 키와 관계(1:1, N:1, 1:N, N:M)를 먼저 확인하고, 연결하기 전에 `shipcast.quality.check_join`의 결과를 보고합니다. pandas는 양쪽 키가 모두 결측이어도 연결하므로 미리 확인합니다.
 2. `merge`에는 확인한 관계에 맞게 `validate`를 지정합니다. `validate="many_to_many"`는 중복을 검사하지 않으므로 N:M이면 멈추고 원본 행 단위를 유지할 방법을 사용자와 정합니다.
 3. 연결 전후의 행 수와 `target` 합계를 비교합니다. 1:N으로 연결하면 수량이 중복 합산될 수 있습니다. 원본별 키는 `[source]`에 두고, 연결한 결과는 저장 전에 `[records]`의 `key`로 다시 검사합니다. 원본 한 행이 여러 행으로 늘어나면 멈추고 사용자에게 알립니다.
 4. 연결되지 않은 행은 버리지 말고 건수와 수량 비중을 보고합니다.
@@ -128,6 +130,7 @@ print(summary.loc["Q101":"Q103", "n_records"])
 ## 6. 완료 기준
 - [ ] `check_loader.py`가 `OK`로 끝난다
 - [ ] 사용자가 고유 키를 확인했고, 원본에 있는 번호로 만들었다
+- [ ] `check_quality.py`의 `fail`은 해결했고, `review`와 `skipped`는 사용자가 확인했다
 - [ ] Q104가 `ok`가 아니면 이유를 확인했다
 - [ ] `loaded dates`와 `loaded total`을 같은 기간·조건의 원본과 대조했다
 - [ ] `panel dates`는 각 기간의 첫날이고, `panel total`과 `loaded total`의 차이가 있으면 이유를 설명할 수 있다

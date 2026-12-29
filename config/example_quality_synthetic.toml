@@ -1,0 +1,48 @@
+# Settings of the panel and quality examples. For a real project, copy this file and
+# keep it outside the repository.
+[records]
+key = ["document", "line"]
+
+[schema]
+time = "shipped_on"
+target = "shipped"
+series = ["product", "customer_group"]
+freq = "MS"
+
+[quality.records]
+by = ["product"]
+expected_start = 2024-01-01
+expected_end = 2025-12-31
+
+[quality.panel]
+min_periods = 12
+inactive_periods = 3
+
+[quality.join]
+on = ["document"]
+relationship = "many_to_one"
+
+[quality.versions]
+keys = ["product", "month"]
+period = "month"
+published_at = "published_at"
+
+[synthetic]
+seed = 7
+start = "2024-01-01"
+end = "2025-12-31"
+n_documents = 1500
+lines_per_document = 2
+products = ["P1", "P2", "P3"]
+customer_groups = ["A", "B"]
+mean_log_quantity = 4.0
+sd_log_quantity = 0.5
+# Problems planted on purpose. The checks should report each of them.
+n_repeated = 5
+n_negative = 4
+n_wrong_year = 3
+n_wrong_unit = 2
+wrong_unit_factor = 1000
+n_unmatched_documents = 10
+wrong_years_ahead = 40
+late_series = { product = "P3", customer_group = "B", first_day = "2025-07-01" }

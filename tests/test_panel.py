@@ -226,6 +226,8 @@ def test_copied_template_runs_once_it_is_filled_in(tmp_path):
     config = config.replace('key = ["TODO"]', 'key = ["document"]')
     config = config.replace('extracted = "TODO"', 'extracted = "records.csv"')
     config = config.replace("# fill_value = 0", "fill_value = 1")
+    config = config.replace("# min_periods = 0", "min_periods = 1")
+    config = config.replace("# inactive_periods = 0", "inactive_periods = 1")
     (site / "config.toml").write_text(config, encoding="utf-8")
     loader = (site / "loader.py").read_text(encoding="utf-8")
     loader = loader.replace(
@@ -246,6 +248,13 @@ def test_copied_template_runs_once_it_is_filled_in(tmp_path):
     assert "panel rows       : 3" in result.stdout
     assert "loaded total     : 3" in result.stdout
     assert "panel total      : 4" in result.stdout
+    quality = subprocess.run(
+        [sys.executable, "check_quality.py"], cwd=site, capture_output=True, text=True
+    )
+    assert quality.returncode == 0, quality.stderr
+    # The panel is checked before filling, so the day without records is reported.
+    absent = next(line for line in quality.stdout.splitlines() if line.startswith("Q401"))
+    assert "fail" in absent
 
     # The checker must catch a duplicate introduced after extraction.
     settings = tomllib.loads(config)

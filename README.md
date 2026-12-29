@@ -2,7 +2,7 @@
 
 여러 품목·고객군의 수요나 출하량을 예측할 때, **미래 정보가 새지 않게** 모델을 비교하는 파이썬 패키지입니다.
 
-- 고유 키 검사와 중복 점검
+- 데이터 품질 점검: 고유 키, 결측과 표기, 날짜와 수량, 표 연결, 계획 버전, 패널
 - 거래 기록을 일·주·월 단위 패널로 집계
 - 예측 시점을 한 칸씩 옮기며 반복 평가하는 rolling-origin backtest
 - 계획 데이터는 예측 시점에 알려져 있던 버전만 사용
@@ -30,4 +30,12 @@ predictions = run_backtest(
 )
 print(score(predictions, by=["lead"]))
 ```
-실데이터를 연결할 때는 [`templates/site/LOADER_GUIDE.md`](templates/site/LOADER_GUIDE.md)를 따라 로더를 작성합니다. 계획 버전까지 포함한 전체 예시는 [`examples/backtest_synthetic.py`](examples/backtest_synthetic.py), 방법과 수식은 [`src/shipcast/backtest/README.md`](src/shipcast/backtest/README.md)를 보세요. 저장소의 데이터는 모두 가상(synthetic)입니다.
+실데이터를 연결할 때는 [`templates/site/LOADER_GUIDE.md`](templates/site/LOADER_GUIDE.md)를 따라 로더를 작성합니다. 
+
+| 모듈 | 하는 일 | 예시 | 방법과 가정 |
+|---|---|---|---|
+| `quality` | 데이터 품질 점검 | [`quality_synthetic.py`](examples/quality_synthetic.py) | [README](src/shipcast/quality/README.md) |
+| `panel` | 일·주·월 집계 | [`panel_synthetic.py`](examples/panel_synthetic.py) | [README](src/shipcast/panel/README.md) |
+| `backtest` | 모델 비교 | [`backtest_synthetic.py`](examples/backtest_synthetic.py) | [README](src/shipcast/backtest/README.md) |
+
+ 저장소의 데이터는 모두 가상(synthetic)입니다.

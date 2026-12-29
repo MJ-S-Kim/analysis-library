@@ -2,18 +2,17 @@
 
 from collections.abc import Sequence
 
-import numpy as np
 import pandas as pd
 
 from shipcast.exceptions import InvalidInputError
-
-_CHECKS = {
-    "Q101": ("null in key", "fail"),
-    "Q102": ("identical records", "fail"),
-    "Q103": ("same key, different values", "fail"),
-    "Q104": ("different key, same values", "review"),
-}
-_SUMMARY_COLUMNS = ["code", "check", "status", "n_records", "target_share"]
+from shipcast.quality._findings import finding, skipped, to_table
+from shipcast.quality._inputs import (
+    as_float,
+    column_names,
+    normalize_nulls,
+    require_table,
+    share_of,
+)
 
 
 def validate_record_key(records: pd.DataFrame, key: Sequence[str]) -> None:
@@ -47,7 +46,7 @@ def validate_record_key(records: pd.DataFrame, key: Sequence[str]) -> None:
         shipcast.exceptions.InvalidInputError: key ['document'] is shared by 2 of 2 records
     """
     key = _validate_columns(records, key)
-    keys = _normalize_nulls(records[key])
+    keys = normalize_nulls(records[key])
     n_null = int(keys.isna().any(axis=1).sum())
     if n_null:
         raise InvalidInputError(f"key {key} is null in {n_null} of {len(records)} records")
@@ -74,14 +73,7 @@ def summarize_duplicates(
             outside ``key``.
 
     Returns:
-        Table indexed by ``code``, with the following columns.
-
-        - ``check``: what was counted.
-        - ``status``: ``ok``, ``fail`` (the key cannot be used), ``review``
-          (possibly legitimate) or ``skipped`` (nothing to compare).
-        - ``n_records``: number of affected records.
-        - ``target_share``: their share of the total absolute target. NaN if
-          that total is zero.
+        Result table described in the module README.
 
         Each record is counted under the first code that applies, so the
         counts and shares can be added up. Records without a target add to the
@@ -110,27 +102,19 @@ def summarize_duplicates(
         ...     }
         ... )
         >>> summary = summarize_duplicates(records, ["document"], target="shipped")
-        >>> summary["n_records"].to_dict()
+        >>> summary["n_affected"].to_dict()
         {'Q101': 0, 'Q102': 1, 'Q103': 0, 'Q104': 1}
     """
     key = _validate_columns(records, key)
     if similar_on is None:
         similar_on = [column for column in records.columns if column not in key]
     else:
-        similar_on = _column_names(similar_on)
-    missing = sorted({target, *similar_on} - set(records.columns))
-    if missing:
-        raise InvalidInputError(f"records is missing columns: {missing}")
-    dtype = records[target].dtype
-    if not pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(dtype):
-        raise InvalidInputError(f"{target!r} must be a numeric column")
-
+        similar_on = column_names(similar_on)
+    require_table(records, [target, *similar_on], "records")
+    volume = as_float(records, target)
     # Parts read separately can repeat index labels. Use positions for volume lookups.
-    records = _normalize_nulls(records)
+    records = normalize_nulls(records)
     records.index = pd.RangeIndex(len(records))
-    # Convert first: the absolute value of -128 does not fit in int8.
-    volume = pd.Series(records[target].to_numpy(dtype=float, na_value=np.nan)).abs()
-    total = volume.sum()
 
     # Each check leaves out the rows counted before it, so that a row has a single explanation.
     null_key = records[key].isna().any(axis=1)
@@ -143,53 +127,27 @@ def summarize_duplicates(
     conflict = distinct.duplicated(key, keep=False)
     sound = distinct[~conflict]
 
-    rows = [
-        _summary_row("Q101", volume[null_key], total),
-        _summary_row("Q102", volume[copy], total),
-        _summary_row("Q103", volume[conflict[conflict].index], total),
-    ]
+    affected = {
+        "Q101": null_key,
+        "Q102": copy,
+        "Q103": conflict.reindex(records.index, fill_value=False),
+    }
     if similar_on:
         repeated = sound.duplicated(similar_on)
-        affected = volume[repeated[repeated].index]
-        rows.append(_summary_row("Q104", affected, total))
-    else:
-        rows.append(("Q104", _CHECKS["Q104"][0], "skipped", 0, np.nan))
-    return pd.DataFrame(rows, columns=_SUMMARY_COLUMNS).set_index("code")
-
-
-def _summary_row(code: str, affected: pd.Series, total: float) -> tuple[str, str, str, int, float]:
-    """Describe the affected records in one row of the summary."""
-    check, status_if_found = _CHECKS[code]
-    share = affected.sum() / total if total else np.nan
-    return code, check, status_if_found if len(affected) else "ok", len(affected), share
-
-
-def _normalize_nulls(records: pd.DataFrame) -> pd.DataFrame:
-    """Make NaN and NA agree for both null checks and duplicate comparisons."""
-    result = records.copy(deep=False)
-    for name, dtype in records.dtypes.items():
-        # Nullable pandas 2 and Arrow floats can store NaN separately from NA.
-        if dtype.kind == "f" and isinstance(dtype, pd.api.extensions.ExtensionDtype):
-            result[name] = records[name].astype(float)
-    return result
+        affected["Q104"] = repeated.reindex(records.index, fill_value=False)
+    rows = [
+        finding(code, int(rows.sum()), len(records), target_share=share_of(volume, rows))
+        for code, rows in affected.items()
+    ]
+    if not similar_on:
+        rows.append(skipped("Q104", "no columns to compare outside the key"))
+    return to_table(rows)
 
 
 def _validate_columns(records: pd.DataFrame, key: Sequence[str]) -> list[str]:
     """Return the key as a list of distinct names after checking that its columns exist."""
-    key = _column_names(key)
+    key = column_names(key)
     if not key:
         raise InvalidInputError("key must name at least one column")
-    missing = sorted(set(key) - set(records.columns))
-    if missing:
-        raise InvalidInputError(f"records is missing key columns: {missing}")
-    repeated = records.columns[records.columns.duplicated()].unique().tolist()
-    if repeated:
-        raise InvalidInputError(f"records has repeated column names: {repeated}")
-    if records.empty:
-        raise InvalidInputError("records is empty")
+    require_table(records, key, "records")
     return key
-
-
-def _column_names(columns: Sequence[str]) -> list[str]:
-    """Keep distinct names without splitting a single name into characters."""
-    return [columns] if isinstance(columns, str) else list(dict.fromkeys(columns))

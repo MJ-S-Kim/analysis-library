@@ -20,11 +20,11 @@ def make_records(n=100):
 KEY = ["document", "line"]
 
 
-def test_clean_records_pass():
+def test_clean_affected_pass():
     validate_record_key(make_records(), KEY)
     summary = summarize_duplicates(make_records(), KEY, target="y")
     assert summary["status"].tolist() == ["ok"] * 4
-    assert summary["n_records"].sum() == 0
+    assert summary["n_affected"].sum() == 0
 
 
 def test_every_planted_problem_is_counted_once():
@@ -39,7 +39,7 @@ def test_every_planted_problem_is_counted_once():
 
     summary = summarize_duplicates(dirty, KEY, target="y")
 
-    assert summary["n_records"].tolist() == [1, 2, 2, 1]
+    assert summary["n_affected"].tolist() == [1, 2, 2, 1]
     assert summary["status"].tolist() == ["fail", "fail", "fail", "review"]
     total = dirty["y"].sum()
     affected = np.array([1000, 2 + 2, 3 + 2000, 4])
@@ -60,7 +60,7 @@ def test_records_with_several_problems_are_counted_once():
     )
     for ordered in (records, records.iloc[::-1]):
         summary = summarize_duplicates(ordered, ["document"], target="y")
-        assert summary["n_records"].tolist() == [2, 0, 2, 0]
+        assert summary["n_affected"].tolist() == [2, 0, 2, 0]
         np.testing.assert_allclose(summary["target_share"], [0.2, 0, 0.6, 0])
 
 
@@ -72,7 +72,7 @@ def test_copies_are_counted_before_conflicts_and_similarity():
         }
     )
     summary = summarize_duplicates(records, "id", target="y")
-    assert summary["n_records"].tolist() == [0, 2, 2, 1]
+    assert summary["n_affected"].tolist() == [0, 2, 2, 1]
     np.testing.assert_allclose(summary["target_share"], np.array([0, 2, 3, 1]) / 7)
 
 
@@ -85,7 +85,7 @@ def test_nan_and_na_match_in_keys_and_targets(dtype):
     with pytest.raises(InvalidInputError, match="null in 2 of 4"):
         validate_record_key(records, ["id", "y"])
     summary = summarize_duplicates(records, "id", target="y")
-    assert summary["n_records"].tolist() == [0, 1, 0, 1]
+    assert summary["n_affected"].tolist() == [0, 1, 0, 1]
     np.testing.assert_allclose(summary["target_share"], [0, 0, 0, 0.5])
 
 
@@ -106,7 +106,7 @@ def test_null_in_key_is_found_in_every_dtype(values):
     with pytest.raises(InvalidInputError, match="null in 1 of 2"):
         validate_record_key(records, ["id"])
     summary = summarize_duplicates(records, ["id"], target="y")
-    assert summary.loc["Q101", ["n_records", "target_share"]].tolist() == [1, 0.25]
+    assert summary.loc["Q101", ["n_affected", "target_share"]].tolist() == [1, 0.25]
 
 
 @pytest.mark.parametrize("dtype", ["float64", "Float64", "Int64", "int64[pyarrow]"])
@@ -115,7 +115,7 @@ def test_null_target_adds_to_the_count_but_not_to_the_share(dtype):
         pytest.importorskip("pyarrow")
     records = pd.DataFrame({"id": [1, 1, 2], "y": pd.array([5, None, 15], dtype=dtype)})
     summary = summarize_duplicates(records, ["id"], target="y")
-    assert summary.loc["Q103", ["n_records", "target_share"]].tolist() == [2, 0.25]
+    assert summary.loc["Q103", ["n_affected", "target_share"]].tolist() == [2, 0.25]
 
 
 def test_share_of_the_smallest_integer_is_positive():
@@ -152,14 +152,14 @@ def test_row_number_as_key_passes_but_duplicates_stay_visible():
     records["row_number"] = range(len(records))
     validate_record_key(records, ["row_number"])
     summary = summarize_duplicates(records, ["row_number"], target="y")
-    assert summary.loc["Q104", ["status", "n_records"]].tolist() == ["review", 5]
+    assert summary.loc["Q104", ["status", "n_affected"]].tolist() == ["review", 5]
 
 
 def test_similar_on_ignores_other_columns():
     records = make_records().assign(entered=range(100), date=pd.Timestamp("2025-01-01"), y=5)
-    assert summarize_duplicates(records, KEY, target="y").loc["Q104", "n_records"] == 0
+    assert summarize_duplicates(records, KEY, target="y").loc["Q104", "n_affected"] == 0
     summary = summarize_duplicates(records, KEY, target="y", similar_on=["date", "y"])
-    assert summary.loc["Q104", "n_records"] == 99
+    assert summary.loc["Q104", "n_affected"] == 99
 
 
 def test_nothing_to_compare_is_reported_as_skipped():
@@ -179,7 +179,7 @@ def test_returns_do_not_cancel_out_and_zero_total_has_no_share():
     ("records", "key", "message"),
     [
         (make_records(), [], "at least one column"),
-        (make_records(), ["TODO"], "missing key columns"),
+        (make_records(), ["TODO"], "missing columns"),
         (make_records().iloc[:0], KEY, "empty"),
         (make_records(), ["document"], "shared by 100 of 100"),
         (make_records().assign(line=np.nan), KEY, "null in 100 of 100"),

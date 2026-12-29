@@ -48,6 +48,8 @@ def extract(config: dict) -> None:
     # - Never number the rows to obtain a key. It always passes and hides duplicates.
 
     # Step 3. Join other tables, if there are any.
+    # - Run shipcast.quality.check_join() before each join and report the result.
+    # - Check plans with shipcast.quality.check_versions() before using them.
     # - Set validate= to the expected relationship in every merge. "many_to_many"
     #   skips uniqueness checks. Check for null keys first because pandas matches them.
     # - A one-to-many match repeats the quantity on the one side. This inflates

@@ -1,0 +1,311 @@
+import importlib.util
+import sys
+import tomllib
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from shipcast import InvalidInputError, PanelSchema
+from shipcast.backtest import select_snapshot
+from shipcast.quality import (
+    check_columns,
+    check_join,
+    check_panel,
+    check_records,
+    check_versions,
+    summarize_duplicates,
+)
+
+EXAMPLES = Path(__file__).parents[1] / "examples"
+SCHEMA = PanelSchema(time="month", target="y", series=("item",), freq="MS")
+
+
+def counts(result):
+    return result["n_affected"].to_dict()
+
+
+def make_records(n=200):
+    # Two records on each of consecutive days, with moderately varying quantities.
+    days = pd.date_range("2025-01-01", periods=n // 2, freq="D")
+    return pd.DataFrame({"date": days.repeat(2), "y": 100 + np.arange(n) % 7})
+
+
+def make_panel(series):
+    """Build a panel from {item: {month number: value}} starting in January 2025."""
+    return pd.DataFrame(
+        [
+            {"item": item, "month": pd.Timestamp("2025-01-01") + pd.DateOffset(months=m), "y": y}
+            for item, values in series.items()
+            for m, y in values.items()
+        ]
+    )
+
+
+def test_every_check_returns_the_same_columns():
+    records = make_records()
+    plans = pd.DataFrame(
+        {"month": pd.to_datetime(["2025-01-01"]), "at": pd.Timestamp("2024-12-01")}
+    )
+    results = [
+        check_columns(records),
+        check_records(records, time="date", target="y"),
+        check_panel(make_panel({"a": {0: 1}}), SCHEMA, min_periods=1, inactive_periods=1),
+        check_versions(plans, keys=["month"], period="month", published_at="at"),
+        check_join(records, records, on=["date"], relationship="one_to_one", target="y"),
+        summarize_duplicates(records.assign(id=range(200)), ["id"], target="y"),
+    ]
+    assert len({tuple(result.columns) for result in results}) == 1
+    codes = [code for result in results for code in result.index.unique()]
+    assert len(codes) == len(set(codes))
+    for result in results:
+        assert (result.loc[result["status"] == "skipped", "note"] != "").all()
+
+
+# --- columns
+
+
+def test_columns_find_each_notation_problem():
+    records = pd.DataFrame(
+        {
+            "missing": ["a", None, "b", "c", "d", "e"],
+            "blank": ["a", " ", "", "b", "c", "d"],
+            "mixed": ["a", "b", "c", "d", 1, 2.5],
+            "constant": [1] * 6,
+            "spelling": ["A1", "a1", " A1", "B 2", "B  2", "C"],
+            "zeros": ["007", "7", "07", "8", "9", "10"],
+        }
+    )
+    found = check_columns(records)
+    found = found[found["status"] != "ok"]
+    assert list(zip(found.index, found["column"], found["n_affected"], strict=True)) == [
+        ("Q201", "missing", 1),
+        ("Q202", "blank", 2),
+        ("Q203", "mixed", 2),
+        ("Q204", "constant", 6),
+        ("Q205", "spelling", 5),
+        ("Q206", "zeros", 3),
+    ]
+
+
+def test_clean_columns_report_every_check_as_ok():
+    result = check_columns(make_records())
+    assert result.index.tolist() == ["Q201", "Q202", "Q203", "Q204", "Q205", "Q206"]
+    assert set(result["status"]) == {"ok"}
+
+
+@pytest.mark.parametrize("dtype", ["object", "string", "category"])
+def test_text_checks_work_for_every_text_dtype(dtype):
+    records = pd.DataFrame({"code": pd.Series(["01", "1", "x", None], dtype=dtype)})
+    found = check_columns(records)
+    assert found.loc["Q206", "n_affected"] == 2
+    assert found.loc["Q201", "n_affected"] == 1
+    assert found.loc["Q203", "status"] == "ok"
+
+
+def test_all_missing_column():
+    assert check_columns(pd.DataFrame({"a": [None, None]})).loc["Q201", "share"] == 1
+
+
+def test_python_lists_are_counted_but_arrow_lists_are_rejected():
+    records = pd.DataFrame({"a": [["x"], ["y"]]})
+    assert set(check_columns(records)["status"]) == {"ok"}
+    pa = pytest.importorskip("pyarrow")
+    with pytest.raises(InvalidInputError, match="cannot be counted"):
+        check_columns(records.astype({"a": pd.ArrowDtype(pa.list_(pa.string()))}))
+
+
+# --- records
+
+
+def test_records_find_each_planted_problem():
+    records = make_records().astype({"y": float})
+    records.loc[0, "date"] = pd.NaT
+    records.loc[1, "date"] = pd.Timestamp("2099-01-01")
+    records.loc[2, "y"] = np.nan
+    records.loc[3, "y"] = -100
+    records.loc[4, "y"] = 0
+    records.loc[5, "y"] = 100_000
+    busy = pd.DataFrame({"date": pd.Timestamp("2025-02-10"), "y": [100.0] * 20})
+    result = check_records(
+        pd.concat([records, busy]), time="date", target="y", expected_end="2025-12-31"
+    )
+    expected = {"Q301": 1, "Q302": 1, "Q303": 1, "Q304": 1, "Q305": 1, "Q306": 1, "Q307": 1}
+    assert {code: counts(result)[code] for code in expected} == expected
+
+
+def test_clean_records_pass_and_unchecked_range_is_skipped():
+    result = check_records(make_records(), time="date", target="y")
+    assert result.loc["Q302", "status"] == "skipped"
+    assert set(result.drop("Q302")["status"]) == {"ok"}
+
+
+def test_expected_end_includes_the_whole_day():
+    records = pd.DataFrame(
+        {"date": pd.to_datetime(["2025-01-31 18:00", "2025-02-01 00:00"]), "y": 1}
+    )
+    for frame in (records, records.assign(date=records["date"].dt.tz_localize("Asia/Seoul"))):
+        result = check_records(frame, time="date", target="y", expected_end="2025-01-31")
+        assert result.loc["Q302", "n_affected"] == 1
+
+
+def test_extreme_values_are_judged_within_groups():
+    small, large = make_records(), make_records()
+    large["y"] *= 1000
+    records = pd.concat([small.assign(item="s"), large.assign(item="l")], ignore_index=True)
+    records.loc[0, "y"] = 100_000  # normal for "l", extreme for "s"
+    overall = check_records(records, time="date", target="y")
+    grouped = check_records(records, time="date", target="y", by=["item"])
+    assert overall.loc["Q306", "n_affected"] == 0
+    assert grouped.loc["Q306", "n_affected"] == 1
+
+
+def test_month_without_records_is_an_abrupt_change():
+    days = pd.date_range("2025-01-01", "2025-08-31", freq="D")
+    records = pd.DataFrame({"date": days[days.month != 4], "y": 1})
+    # The drop to April and the recovery in May are both changes.
+    assert check_records(records, time="date", target="y").loc["Q308", "n_affected"] == 2
+
+
+def test_records_do_not_depend_on_index_or_change_the_input():
+    records = make_records()
+    records.loc[3, "y"] = -5
+    shuffled = records.set_index(np.zeros(len(records), dtype=int))
+    before = shuffled.copy()
+    pd.testing.assert_frame_equal(
+        check_records(shuffled, time="date", target="y"),
+        check_records(records, time="date", target="y"),
+    )
+    pd.testing.assert_frame_equal(shuffled, before)
+
+
+# --- panel
+
+
+def test_panel_finds_each_kind_of_series():
+    full = dict.fromkeys([0, 1, 2, 4, 5, 6, 7], 1)  # month 3 is absent everywhere
+    panel = make_panel(
+        {
+            "full": full,
+            "gap": {m: 1 for m in full if m != 2},
+            "late": {6: 1, 7: 1},
+            "stopped": {0: 1, 1: 1, 2: 0, 4: 0, 5: 0, 6: 0, 7: 0},
+            "zero": dict.fromkeys(full, 0),
+        }
+    )
+    result = check_panel(panel, SCHEMA, min_periods=4, inactive_periods=3)
+    assert counts(result) == {"Q401": 1, "Q402": 1, "Q403": 1, "Q404": 1, "Q405": 1, "Q406": 1}
+    assert result.loc["Q402", "share"] == 1 / (7 + 7 + 2 + 7 + 7)
+
+
+def test_panel_rejects_data_it_cannot_judge():
+    panel = make_panel({"a": {0: 1, 1: 2}})
+    wrong_day = panel.assign(month=panel["month"] + pd.Timedelta(days=1))
+    for broken in (pd.concat([panel, panel]), panel.assign(y=np.nan), wrong_day):
+        with pytest.raises(InvalidInputError):
+            check_panel(broken, SCHEMA, min_periods=1, inactive_periods=1)
+    with pytest.raises(InvalidInputError):
+        check_panel(panel, SCHEMA, min_periods=0, inactive_periods=1)
+
+
+# --- versions
+
+
+def test_versions_find_each_problem():
+    may, june = pd.Timestamp("2025-05-01"), pd.Timestamp("2025-06-01")
+    plans = pd.DataFrame(
+        [
+            (may, pd.Timestamp("2025-04-01")),
+            (may, pd.Timestamp("2025-05-10")),  # after the period started
+            (june, pd.Timestamp("2025-05-10")),  # single version
+            (june, pd.Timestamp("2025-05-10")),  # recorded twice
+            (june, pd.NaT),
+        ],
+        columns=["month", "at"],
+    )
+    result = check_versions(plans, keys=["month"], period="month", published_at="at")
+    assert counts(result) == {"Q501": 1, "Q502": 1, "Q503": 1, "Q504": 1}
+    # Both fail codes are exactly what select_snapshot rejects.
+    sound = plans.dropna().drop_duplicates()
+    select_snapshot(sound, as_of=june, published_at="at", keys=["month"])
+
+
+# --- join
+
+
+def test_join_counts_match_the_actual_merge():
+    rng = np.random.default_rng(0)
+    left = pd.DataFrame({"id": rng.integers(0, 30, 200), "y": rng.integers(1, 9, 200)})
+    right = pd.DataFrame({"id": rng.integers(10, 40, 60)})
+    result = check_join(left, right, on="id", relationship="one_to_many", target="y")
+    merged = left.reset_index().merge(right, on="id", how="left", indicator=True)
+    assert result.loc["Q603", "n_affected"] == (merged["_merge"] == "left_only").sum()
+    assert result.loc["Q604", "n_affected"] == (~right["id"].isin(left["id"])).sum()
+    assert result.loc["Q607", "n_affected"] == (merged.groupby("index").size() > 1).sum()
+    added = merged["y"].sum() / left["y"].sum() - 1
+    assert result.loc["Q607", "target_share"] == pytest.approx(added)
+
+
+def test_null_keys_are_reported_but_never_matched():
+    left = pd.DataFrame({"id": ["a", None], "y": [1, 3]})
+    right = pd.DataFrame({"id": [None, None, "a"]})
+    result = check_join(left, right, on="id", relationship="one_to_one", target="y")
+    assert counts(result) == {
+        "Q601": 1, "Q602": 2, "Q603": 0, "Q604": 0, "Q605": 0, "Q606": 0, "Q607": 0,
+    }  # fmt: skip
+
+
+def test_relationship_decides_which_repeats_are_errors():
+    left, right = pd.DataFrame({"id": [1, 1], "y": 1}), pd.DataFrame({"id": [1]})
+    status = {
+        relationship: check_join(left, right, on="id", relationship=relationship, target="y")[
+            "status"
+        ]
+        for relationship in ("many_to_one", "one_to_one")
+    }
+    assert status["many_to_one"]["Q605"] == "skipped"
+    assert status["one_to_one"]["Q605"] == "fail"
+
+
+def test_join_rejects_unknown_relationship_and_mixed_key_types():
+    left = pd.DataFrame({"id": [1], "y": [1]})
+    with pytest.raises(InvalidInputError, match="relationship"):
+        check_join(left, left, on="id", relationship="many_to_many", target="y")
+    with pytest.raises(InvalidInputError, match="numeric in one table"):
+        check_join(left, left.astype({"id": str}), on="id", relationship="one_to_one", target="y")
+
+
+# --- examples
+
+
+def load_example(name, monkeypatch):
+    monkeypatch.syspath_prepend(EXAMPLES)
+    monkeypatch.delitem(sys.modules, name, raising=False)
+    spec = importlib.util.spec_from_file_location(name, EXAMPLES / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_example_checks_find_what_the_config_plants(monkeypatch):
+    example = load_example("quality_synthetic", monkeypatch)
+    cfg = tomllib.loads(example.CONFIG.read_text(encoding="utf-8"))
+    schema = PanelSchema(**{**cfg["schema"], "series": tuple(cfg["schema"]["series"])})
+    planted, key = cfg["synthetic"], cfg["records"]["key"]
+    clean = example.make_clean_records(planted, schema, key)
+    dirty = example.plant_problems(clean, planted, schema)
+    found = check_records(
+        dirty, time=schema.time, target=schema.target, **cfg["quality"]["records"]
+    )
+    assert found.loc["Q302", "n_affected"] == planted["n_wrong_year"]
+    assert found.loc["Q304", "n_affected"] == planted["n_negative"]
+    assert found.loc["Q306", "n_affected"] == planted["n_wrong_unit"]
+    duplicates = summarize_duplicates(dirty, key, target=schema.target)
+    assert duplicates.loc["Q102", "n_affected"] == planted["n_repeated"]
+
+
+@pytest.mark.parametrize("name", ["quality_synthetic", "panel_synthetic"])
+def test_examples_run(name, monkeypatch, capsys):
+    load_example(name, monkeypatch).main()
+    assert "[synthetic]" in capsys.readouterr().out

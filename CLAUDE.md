@@ -99,7 +99,7 @@ config/              예제 설정 (실제 설정은 저장소 밖)
 
 ## 다음 개발 순서 (제안, 착수 전 사용자와 확인)
 1. 회사 전용 로더: `templates/site/`를 저장소 밖으로 복사하고 `LOADER_GUIDE.md`를 따른다
-2. 데이터 품질 점검(`quality`, 고유 키 검사까지 완료)과 탐색 분석(`eda`) 모듈
+2. 탐색 분석(`eda`) 모듈
 3. 기준선 backtest: naive, seasonal naive, 현행 계획
 4. 통계 모델(statsmodels·Prophet) → 피처 + XGBoost 순으로 `Forecaster` 추가
 5. 오차 분석: 고객군별, lead별, 월말 집중 구간

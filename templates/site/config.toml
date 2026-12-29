@@ -40,6 +40,22 @@ series = ["TODO"]
 # "W" means weeks from Sunday, so always write the weekday.
 freq = "D"
 
+[quality.records]
+# Optional settings of shipcast.quality.check_records().
+# Without an expected range, wrong dates such as 2062 instead of 2026 are not checked.
+# expected_start = 2024-01-01
+# expected_end = 2025-12-31
+# Judge extreme quantities within these groups, such as products of different size.
+# by = ["TODO"]
+
+[quality.panel]
+# Required by check_quality.py. Both are numbers of periods at schema.freq, so change
+# them together with freq.
+# min_periods: history a series needs before it can be modeled.
+# inactive_periods: periods without demand after which a series counts as stopped.
+# min_periods = 0
+# inactive_periods = 0
+
 [panel]
 # Uncomment only after the user confirms that a period without records means no demand.
 # If the data is merely missing, the zeros teach a drop in demand that never happened.
