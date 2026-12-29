@@ -27,6 +27,11 @@ def extract(config: dict) -> None:
     # Keep paths, column names and code values in config.toml, and credentials in
     # environment variables. Written here, they spread with every copy of this file.
 
+    # Keep the steps below as comments and write the code under each one. Agree on the key,
+    # the column roles and the treatment of odd values with the user before writing it
+    # (stages 1 to 4 of LOADER_GUIDE.md). Start with a short period and widen it once
+    # check_loader.py prints OK.
+
     # Step 1. Read only the needed columns and dates, in parts if the source is large.
     # - Read codes as strings to preserve leading zeros. Even with a string dtype,
     #   read_csv treats codes like "NA" as missing by default. Confirm the null markers.
@@ -70,6 +75,9 @@ def extract(config: dict) -> None:
 
     # Step 5. Save to CONFIG.parent / config["paths"]["extracted"].
     # - Prefer Parquet. CSV loses the types, so codes and dates must be converted again.
+    # - Save only after every check above has passed. A file left by a failed run would be
+    #   read by load() as if it were complete.
+    # - Print the number of saved rows, to compare with the source.
     raise NotImplementedError("Implement extract() by following LOADER_GUIDE.md")
 
 

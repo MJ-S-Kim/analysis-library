@@ -6,6 +6,10 @@
 [source]
 # Free-form settings used only by loader.py, such as table names, read sizes or the key
 # columns of each source when there are several.
+# Dates to extract. Start with a month or two, then widen to the full range. extract()
+# has to read them, because the template does not use them by itself.
+# extract_start = 2024-01-01
+# extract_end = 2024-02-29
 
 [paths]
 # Output of extract() and input of load(), relative to the copied folder.
@@ -52,6 +56,7 @@ freq = "D"
 # Required by check_quality.py. Uncomment both lines and replace both zeros with
 # positive counts of periods at schema.freq. Revisit them when freq changes.
 # min_periods: history needed from the first nonzero value to the end of the panel.
+# Example for monthly data: min_periods = 24 asks for two years of history.
 # inactive_periods: periods without a nonzero value at the start or end of the panel
 # for a series to count as starting late or having stopped.
 # min_periods = 0
@@ -60,13 +65,19 @@ freq = "D"
 [eda]
 # Required by run_eda.py. Lengths are numbers of periods at schema.freq, so change them
 # together with freq: a yearly season is 12 for "MS", 52 for "W-MON" and 365 for "D".
+# Periods in one full cycle, usually a year. Two cycles or more are needed. If the data is
+# shorter, keep the true length and let the analysis be skipped. A shorter one would
+# describe a cycle that does not exist.
 # season_length = 0
+# Furthest lag to test, in periods. Longer than any lead time worth checking, but well
+# below the length of the data, because each lag leaves fewer pairs to compare.
 # max_lag = 0
 # Periods compared before and after a possible level shift. Use a full season.
 # shift_window = 0
 # Smallest change to report, such as 0.2 for 20%.
 # shift_min_change = 0.0
 # Business days that count as the end of the month.
+# With 5 and about 21 business days a month, an even spread would already give 24%.
 # month_end_days = 0
 # Series columns to compare, such as a warehouse, and to rank, such as a customer.
 # group_by = ["TODO"]
