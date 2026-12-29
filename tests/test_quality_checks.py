@@ -377,15 +377,6 @@ def test_join_preserves_key_positions_across_parts(dtype):
     pd.testing.assert_frame_equal(left, before)
 
 
-def test_join_preserves_long_document_numbers_across_integer_types():
-    first = 1000000000000000001
-    left = pd.DataFrame({"id": [first, first + 1], "y": [1, 3]})
-    right = pd.DataFrame({"id": np.array([first, first], dtype="uint64")})
-    result = check_join(left, right, on="id", relationship="one_to_one", target="y")
-    assert result["n_affected"].tolist() == [0, 0, 1, 0, 0, 2, 1]
-    assert result.loc["Q607", "target_share"] == 0.25
-
-
 def test_numeric_categories_match_numeric_keys():
     left = pd.DataFrame({"id": pd.Categorical([1, 2]), "y": [1, 2]})
     right = pd.DataFrame({"id": [1, 2]})

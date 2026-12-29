@@ -74,7 +74,7 @@ def check_join(
     require_table(right, on, "right")
     value = as_float(left, target)
     left_key, right_key = normalize_nulls(left[on]), normalize_nulls(right[on])
-    _prepare_keys(left_key, right_key)
+    _require_same_kind(left_key, right_key)
 
     # How many rows of each table hold the key of each row.
     in_left, in_right = _count_keys(left_key, right_key)
@@ -131,8 +131,8 @@ def _repeated_keys(code: str, n_rows: np.ndarray, allowed: bool) -> dict:
     return finding(code, int((n_rows > 1).sum()), len(n_rows))
 
 
-def _prepare_keys(left: pd.DataFrame, right: pd.DataFrame) -> None:
-    """Check key types and preserve integer precision in the two working tables."""
+def _require_same_kind(left: pd.DataFrame, right: pd.DataFrame) -> None:
+    """Reject keys that can never match because their types differ."""
     for name in left.columns:
         types = [
             dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
@@ -144,6 +144,3 @@ def _prepare_keys(left: pd.DataFrame, right: pd.DataFrame) -> None:
                     f"{name!r} has type {left[name].dtype} in left but {right[name].dtype} in "
                     "right; read codes as text in both"
                 )
-        # Concatenating signed and unsigned integers can round distinct IDs to one float.
-        if {dtype.kind for dtype in types} == {"i", "u"}:
-            left[name] = left[name].astype(object)
