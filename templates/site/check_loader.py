@@ -1,6 +1,9 @@
 """Check that build_panel accepts the loaded table.
 
 Run it from the copied folder: python check_loader.py
+
+It checks the format only. A wrong date or quantity column passes as well, so a
+person has to confirm the meaning of the columns.
 """
 
 import tomllib
@@ -19,11 +22,15 @@ def main() -> None:
     table = load(config)
     panel = build_panel(table, schema, **config["panel"])
 
+    # These lines show figures from the real data. Do not send them outside, not even
+    # in a bug report or to an external AI service.
     print(f"loaded rows      : {len(table):,}")
     print(f"panel rows       : {len(panel):,}")
     print(f"series           : {len(panel[list(schema.series)].drop_duplicates()):,}")
     print(f"loaded dates     : {table[schema.time].min()} to {table[schema.time].max()}")
     print(f"panel dates      : {panel[schema.time].min()} to {panel[schema.time].max()}")
+    # Nothing here knows the true total. Rows lost or repeated in the loader show up
+    # only when a person compares it with the source for the same dates and conditions.
     print(f"loaded total     : {_total(table[schema.target]):,} (compare with the source)")
     print(f"panel total      : {_total(panel[schema.target]):,} (includes filled periods)")
     print("OK: build_panel completed. Verify the dates and totals against the source.")

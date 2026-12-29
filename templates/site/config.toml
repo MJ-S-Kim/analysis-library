@@ -1,5 +1,7 @@
-# Copy this file outside the repository before filling it in.
+# Copy this file outside the repository before filling it in. The repository is public,
+# and real column names and paths must not end up in it.
 # Replace every "TODO" and add the settings your loader needs under [source].
+# Never write passwords or tokens here. Read them from environment variables.
 
 [source]
 # Free-form settings used only by loader.py, such as table names or read sizes.
@@ -9,13 +11,27 @@
 extracted = "TODO"
 
 [schema]
-# Roles of the columns in the table returned by load(). series is a list even for one column.
+# Roles of the columns in the table returned by load().
+
+# If there are several date columns, such as ordered, planned and shipped, confirm the
+# meaning of each with the user. A wrong one still runs, but puts volume in other periods.
 time = "TODO"
+
+# Must be a quantity that can be added up, in a single unit. Summing prices, stock levels
+# or a mix of boxes and pieces gives a number without meaning, and no error.
 target = "TODO"
+
+# A list, even for one column. The more finely the series are split, the more periods
+# without demand each one has, and the harder it is to forecast.
 series = ["TODO"]
+
 # Period to aggregate to: "D" for days, "W-MON" for weeks from Monday, "MS" for months.
+# Only periods stamped with their first day are accepted, so month ends ("ME") fail.
+# "W" means weeks from Sunday, so always write the weekday.
 freq = "D"
 
 [panel]
-# Uncomment only after confirming that a period without records means no demand.
+# Uncomment only after the user confirms that a period without records means no demand.
+# If the data is merely missing, the zeros teach a drop in demand that never happened.
+# Every series is filled over the whole date range, even before its first record.
 # fill_value = 0

@@ -24,13 +24,18 @@ def build_panel(
     The same records can be aggregated by day, week or month by changing only
     ``schema.freq``. Each period is stamped with its first day.
 
+    Duplicate records are not detected and count twice, and negative values
+    offset positive ones. The first and last periods may be only partly covered
+    by the records, which makes their totals look low.
+
     Args:
         records: One row per event, such as a shipment, or an already
             aggregated table with a finer frequency.
         schema: Column roles of ``records``. ``known_future`` is not used.
         fill_value: Value given to periods without records, usually 0. The
             periods run from the first to the last one in ``records`` and are
-            the same for every series. If omitted, these rows stay absent, so
+            the same for every series, so a series that starts late is also
+            filled before its first record. If omitted, these rows stay absent, so
             that "no demand" and "no data" are never confused silently.
 
     Returns:
