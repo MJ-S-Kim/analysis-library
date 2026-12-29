@@ -18,8 +18,8 @@ CONFIG = Path(__file__).with_name("config.toml")
 def extract(config: dict) -> None:
     """Read the source, reduce it and save the result to ``config["paths"]["extracted"]``.
 
-    Run ``python loader.py`` after changing the source, extraction settings or
-    extraction logic. Changing the panel frequency alone does not require it.
+    Run this script as shown in LOADER_GUIDE.md after changing the source,
+    extraction settings or logic. Changing the panel frequency alone does not require it.
 
     Args:
         config: Parsed content of config.toml.
@@ -28,32 +28,34 @@ def extract(config: dict) -> None:
     # environment variables. Written here, they spread with every copy of this file.
 
     # Step 1. Read only the needed columns and dates, in parts if the source is large.
-    # - Read codes as strings. Read as numbers, "00123" becomes 123 and no longer
-    #   matches the same code in another table.
-    # - Give the date format explicitly. A guessed format can swap day and month
-    #   without an error, which moves volume to another period.
+    # - Read codes as strings to preserve leading zeros. Even with a string dtype,
+    #   read_csv treats codes like "NA" as missing by default. Confirm the null markers.
+    # - Count placeholder dates before conversion. Some are outside the datetime range.
+    #   Parse date strings with an explicit format to avoid swapping day and month.
 
     # Step 2. Look for problems before any aggregation, which hides them in the totals.
-    # - Count nulls, placeholder dates, duplicates, negatives, cancellations and mixed
-    #   units, and report them. The user decides what to do with each.
+    # - Report counts of placeholder dates, nulls, duplicates, negatives, cancellations
+    #   and mixed units. The user decides what to do with each.
     # - Do not fill nulls or remove outliers on your own. A surge at the end of a month
     #   can be real demand, and it is what the forecast has to learn.
-    # - Duplicates that fall into different parts are invisible within each part. Read
-    #   the key columns alone over the whole range to find them.
+    # - Check for duplicates across all parts using the confirmed source row key.
+    #   Several legitimate events can share the same series and date.
 
     # Step 3. Join other tables, if there are any.
-    # - Pass validate= to every merge. An unexpected one-to-many match repeats the
-    #   target, and the total grows without an error. "many_to_many" checks nothing.
-    # - Compare row counts and target totals before and after. Report the count and the
-    #   volume of unmatched rows, because an inner join drops them silently.
+    # - Set validate= to the expected relationship in every merge. "many_to_many"
+    #   skips uniqueness checks. Check for null keys first because pandas matches them.
+    # - Keep versioned plans and their publication times separate from actuals.
+    #   Joining every revision to a shipment repeats its quantity.
+    # - Compare row counts and target totals before and after each join. Preserve
+    #   unmatched rows and report their count and share of the volume.
 
     # Step 4. Reduce only if the result is still too large, and ask the user first.
     # - Keep the finest detail that may be needed later. Detail lost here can only be
     #   recovered by extracting again. Never group into periods longer than a day.
-    # - When each part is aggregated separately, the same key remains in several parts.
-    #   Aggregate once more after combining them, and compare the target totals.
-    # - Keep the publication time of plans that have versions. Without it, a later
-    #   revision looks as if it had been known earlier, and leaks into the forecast.
+    # - Resolve missing keys and quantities with the user first. By default groupby
+    #   drops null keys and sum can turn an all-null group into zero.
+    # - If a group spans parts, sum its subtotals after combining them. Compare row
+    #   counts and target totals before and after each aggregation.
 
     # Step 5. Save to CONFIG.parent / config["paths"]["extracted"].
     # - Prefer Parquet. CSV loses the types, so codes and dates must be converted again.
@@ -71,14 +73,14 @@ def load(config: dict) -> pd.DataFrame:
         column is a datetime, the target is numeric and codes are strings.
     """
     # Step 1. Read CONFIG.parent / config["paths"]["extracted"], never the source itself.
-    # - If the file is CSV, read codes as strings and convert dates with an explicit
-    #   format again. The file does not remember the types.
+    # - For CSV, specify code columns as strings, the saved file's null markers and
+    #   its date format. The saved format may differ from the original source.
 
     # Step 2. Return the table as it was saved.
     # - Do not aggregate by week or month. build_panel does it from schema.freq, and a
     #   table already summed by month cannot be turned back into weeks.
-    # - Do not drop or fill rows to make check_loader.py pass. Its errors point at
-    #   volume that would otherwise be lost, so report them to the user.
+    # - Report check_loader.py errors to the user. Dropping rows or filling gaps
+    #   to pass the check can change the totals or hide missing data.
     raise NotImplementedError("Implement load() by following LOADER_GUIDE.md")
 
 

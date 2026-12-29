@@ -24,13 +24,13 @@ def build_panel(
     The same records can be aggregated by day, week or month by changing only
     ``schema.freq``. Each period is stamped with its first day.
 
-    Duplicate records are not detected and count twice, and negative values
-    offset positive ones. The first and last periods may be only partly covered
-    by the records, which makes their totals look low.
+    Every row counts, including duplicates. Negative values offset positive
+    ones. The records may cover only part of the first and last periods.
 
     Args:
-        records: One row per event, such as a shipment, or an already
-            aggregated table with a finer frequency.
+        records: One row per event or per interval that fits within one
+            output period. For monthly panels, a week spanning two months
+            would be counted entirely in the month of its timestamp.
         schema: Column roles of ``records``. ``known_future`` is not used.
         fill_value: Value given to periods without records, usually 0. The
             periods run from the first to the last one in ``records`` and are
@@ -137,7 +137,7 @@ def _fill_periods(
 
 
 def _append_fill_value(target: pd.Series, fill_value: float) -> pd.Series:
-    """Append the fill value, keeping integer totals as integers if it is a whole number."""
+    """Append one value, using a narrow integer for whole fills such as zero."""
     is_whole = float(fill_value).is_integer()
     fill_type = np.min_scalar_type(int(fill_value)) if is_whole else float
     return pd.concat([target, pd.Series([fill_value], dtype=fill_type)], ignore_index=True)
