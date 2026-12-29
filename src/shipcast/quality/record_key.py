@@ -1,7 +1,6 @@
 """Checks that every record is identified by a unique key."""
 
 from collections.abc import Sequence
-from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -34,8 +33,8 @@ def validate_record_key(records: pd.DataFrame, key: Sequence[str]) -> None:
 
     Raises:
         InvalidInputError: If the table or key is empty, column names repeat,
-            key columns are missing, key values are null or unhashable,
-            or several records share a key.
+            key columns are missing, key values are null, or several records
+            share a key.
 
     Examples:
         >>> import pandas as pd
@@ -52,7 +51,7 @@ def validate_record_key(records: pd.DataFrame, key: Sequence[str]) -> None:
     n_null = int(keys.isna().any(axis=1).sum())
     if n_null:
         raise InvalidInputError(f"key {key} is null in {n_null} of {len(records)} records")
-    n_shared = int(_duplicated(keys, key, keep=False).sum())
+    n_shared = int(keys.duplicated(keep=False).sum())
     if n_shared:
         raise InvalidInputError(f"key {key} is shared by {n_shared} of {len(records)} records")
 
@@ -97,8 +96,8 @@ def summarize_duplicates(
 
     Raises:
         InvalidInputError: If the table or key is empty, columns are missing or have
-            repeated names, the target is nonnumeric or infinite, or a column holds values
-            that cannot be compared, such as lists.
+            repeated names, the target is not numeric, or a column holds
+            values that cannot be compared, such as lists.
 
     Examples:
         >>> import pandas as pd
@@ -132,14 +131,15 @@ def summarize_duplicates(
     # Convert first: the absolute value of -128 does not fit in int8.
     volume = pd.Series(records[target].to_numpy(dtype=float, na_value=np.nan)).abs()
     total = volume.sum()
-    if np.isinf(total):
-        raise InvalidInputError(f"{target!r} has infinite total absolute volume")
 
     # Each check leaves out the rows counted before it, so that a row has a single explanation.
     null_key = records[key].isna().any(axis=1)
-    copy = _duplicated(records, list(records.columns)) & ~null_key
+    try:
+        copy = records.duplicated() & ~null_key
+    except TypeError as error:
+        raise InvalidInputError(f"records has values that cannot be compared: {error}") from error
     distinct = records[~null_key & ~copy]
-    conflict = _duplicated(distinct, key, keep=False)
+    conflict = distinct.duplicated(key, keep=False)
     sound = distinct[~conflict]
 
     rows = [
@@ -148,7 +148,7 @@ def summarize_duplicates(
         _summary_row("Q103", volume[conflict[conflict].index], total),
     ]
     if similar_on:
-        repeated = _duplicated(sound, similar_on)
+        repeated = sound.duplicated(similar_on)
         affected = volume[repeated[repeated].index]
         rows.append(_summary_row("Q104", affected, total))
     else:
@@ -171,21 +171,6 @@ def _normalize_nulls(records: pd.DataFrame) -> pd.DataFrame:
         if dtype.kind == "f" and isinstance(dtype, pd.api.extensions.ExtensionDtype):
             result[name] = records[name].astype(float)
     return result
-
-
-def _duplicated(
-    records: pd.DataFrame, columns: list[str], *, keep: Literal["first", False] = "first"
-) -> pd.Series:
-    """Use the same comparison rules for single and composite keys."""
-    try:
-        # pandas skips factorization for a single column. This accepts lists
-        # and counts different null markers in an object column separately.
-        if len(columns) == 1:
-            codes, _ = pd.factorize(records[columns[0]])
-            return pd.Series(codes, index=records.index).duplicated(keep=keep)
-        return records.duplicated(columns, keep=keep)
-    except (TypeError, NotImplementedError) as error:
-        raise InvalidInputError(f"records has values that cannot be compared: {error}") from error
 
 
 def _validate_columns(records: pd.DataFrame, key: Sequence[str]) -> list[str]:
