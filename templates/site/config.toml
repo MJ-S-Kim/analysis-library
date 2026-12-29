@@ -1,0 +1,21 @@
+# Copy this file outside the repository before filling it in.
+# Replace every "TODO" and add the settings your loader needs under [source].
+
+[source]
+# Free-form settings used only by loader.py, such as table names or read sizes.
+
+[paths]
+# Output of extract() and input of load().
+extracted = "TODO"
+
+[schema]
+# Roles of the columns in the table returned by load().
+time = "TODO"
+target = "TODO"
+series = ["TODO"]
+# Period to aggregate to: "D" for days, "W-MON" for weeks from Monday, "MS" for months.
+freq = "D"
+
+[panel]
+# Uncomment only after confirming that a period without records means no demand.
+# fill_value = 0

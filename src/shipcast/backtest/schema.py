@@ -1,4 +1,4 @@
-"""Descriptions of the panel, the plans and the models used in a backtest."""
+"""Descriptions of the plans and the models used in a backtest."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -13,40 +13,6 @@ Forecaster = Callable[[pd.DataFrame, pd.DataFrame], pd.Series | np.ndarray]
 function returns one prediction per row of ``future``, either as a Series with
 the same index or as an array in row order.
 """
-
-
-@dataclass(frozen=True)
-class PanelSchema:
-    """Column roles of a panel with one row per series and period.
-
-    Attributes:
-        time: Datetime column holding the period.
-        target: Column holding the actual value to forecast.
-        series: Columns that together identify a series, such as product and
-            customer group.
-        freq: Pandas frequency of ``time``, such as ``"MS"`` or ``"D"``.
-        known_future: Columns whose future values are truly known in advance,
-            such as calendar attributes. Every other column is withheld from
-            ``future``.
-
-    Examples:
-        >>> schema = PanelSchema(
-        ...     time="month", target="shipped", series=("product", "region"), freq="MS"
-        ... )
-        >>> schema.keys
-        ('product', 'region', 'month')
-    """
-
-    time: str
-    target: str
-    series: tuple[str, ...]
-    freq: str
-    known_future: tuple[str, ...] = ()
-
-    @property
-    def keys(self) -> tuple[str, ...]:
-        """Columns that identify a row."""
-        return (*self.series, self.time)
 
 
 @dataclass(frozen=True)

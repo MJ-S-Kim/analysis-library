@@ -2,8 +2,9 @@
 
 import pandas as pd
 
-from shipcast.backtest.schema import Forecaster, PanelSchema
+from shipcast.backtest.schema import Forecaster
 from shipcast.exceptions import InvalidInputError
+from shipcast.schema import PanelSchema
 
 
 def naive(schema: PanelSchema) -> Forecaster:

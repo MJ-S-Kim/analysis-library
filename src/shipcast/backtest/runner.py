@@ -5,10 +5,11 @@ from collections.abc import Mapping
 import numpy as np
 import pandas as pd
 
-from shipcast.backtest.schema import Forecaster, PanelSchema, PlanSource
+from shipcast.backtest.schema import Forecaster, PlanSource
 from shipcast.backtest.snapshot import select_snapshot
 from shipcast.backtest.splits import Split, rolling_origin_splits
 from shipcast.exceptions import InvalidInputError
+from shipcast.schema import PanelSchema
 
 _RESULT_COLUMNS = ("origin", "lead", "model", "y_true", "y_pred")
 

@@ -10,11 +10,10 @@ Running a backtest
 
 .. autofunction:: score
 
-Describing the data
--------------------
+Describing plans and models
+---------------------------
 
-.. autoclass:: PanelSchema
-   :members: keys
+The panel itself is described by :class:`shipcast.PanelSchema`.
 
 .. autoclass:: PlanSource
 
