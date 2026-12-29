@@ -38,8 +38,9 @@ def build_panel(
 
     Raises:
         InvalidInputError: If columns are missing or have a wrong type, values
-            are null or infinite, or ``schema.freq`` does not describe periods
-            stamped with their first day.
+            are null or infinite, ``fill_value`` is not finite, or
+            ``schema.freq`` does not describe periods stamped with their first
+            day.
 
     Examples:
         >>> import pandas as pd
@@ -62,6 +63,8 @@ def build_panel(
     """
     offset = _period_offset(schema.freq)
     _validate_records(records, schema)
+    if fill_value is not None and not np.isfinite(fill_value):
+        raise InvalidInputError(f"fill_value must be finite, got {fill_value}")
 
     keys = list(schema.keys)
     stamped = records[[*keys, schema.target]].assign(
@@ -105,13 +108,17 @@ def _fill_periods(
     periods[schema.time] = periods[schema.time].astype(times.dtype)
     # Combine only series that exist, not every combination of the series columns.
     grid = panel[list(schema.series)].drop_duplicates().merge(periods, how="cross")
-    filled = grid.merge(panel, on=list(schema.keys), how="left", validate="one_to_one")
-    absent = filled[schema.target].isna()
-    filled[schema.target] = filled[schema.target].where(~absent, fill_value)
-    if float(fill_value).is_integer():
-        # Absent rows turned integers into floats; restore them when nothing is lost.
-        filled[schema.target] = filled[schema.target].astype(panel[schema.target].dtype)
-    return filled
+    position = pd.MultiIndex.from_frame(grid).get_indexer(
+        pd.MultiIndex.from_frame(panel[list(schema.keys)])
+    )
+
+    absent = grid.drop(index=position)
+    # The smallest integer type lets the result keep the type of the summed target.
+    is_whole = float(fill_value).is_integer()
+    fill_type = np.min_scalar_type(int(fill_value)) if is_whole else float
+    absent[schema.target] = pd.Series(fill_value, index=absent.index, dtype=fill_type)
+    # Append rows instead of filling nulls, which would pass summed integers through floats.
+    return pd.concat([panel.set_index(position), absent]).sort_index(ignore_index=True)
 
 
 def _validate_records(records: pd.DataFrame, schema: PanelSchema) -> None:
@@ -134,5 +141,6 @@ def _validate_records(records: pd.DataFrame, schema: PanelSchema) -> None:
     n_null = records[[*schema.keys, schema.target]].isna().sum()
     if n_null.any():
         raise InvalidInputError(f"null values found: {n_null[n_null > 0].to_dict()}")
-    if np.isinf(target.to_numpy(dtype=float)).any():
-        raise InvalidInputError(f"{schema.target!r} contains infinite values")
+    # In nullable columns isna() can miss NaN, which pandas 2 keeps apart from NA.
+    if not np.isfinite(target.to_numpy(dtype=float)).all():
+        raise InvalidInputError(f"{schema.target!r} contains NaN or infinite values")

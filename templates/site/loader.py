@@ -4,13 +4,19 @@ Read LOADER_GUIDE.md first. Only this file and config.toml know what the source
 looks like; the shipcast package never does.
 """
 
+import tomllib
+from pathlib import Path
+
 import pandas as pd
+
+CONFIG = Path(__file__).with_name("config.toml")
 
 
 def extract(config: dict) -> None:
     """Read the source, reduce it and save the result to ``config["paths"]["extracted"]``.
 
-    This is the slow step. Run it only when the source changes.
+    This is the slow step. Run it with ``python loader.py``, and only when the
+    source changes.
 
     Must:
         - Read only the needed columns and dates, in parts if the source is large.
@@ -40,3 +46,7 @@ def load(config: dict) -> pd.DataFrame:
         column is a datetime, the target is numeric and codes are strings.
     """
     raise NotImplementedError("Implement load() by following LOADER_GUIDE.md")
+
+
+if __name__ == "__main__":
+    extract(tomllib.loads(CONFIG.read_text(encoding="utf-8")))

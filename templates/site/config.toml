@@ -5,11 +5,11 @@
 # Free-form settings used only by loader.py, such as table names or read sizes.
 
 [paths]
-# Output of extract() and input of load().
+# Output of extract() and input of load(), relative to the copied folder.
 extracted = "TODO"
 
 [schema]
-# Roles of the columns in the table returned by load().
+# Roles of the columns in the table returned by load(). series is a list even for one column.
 time = "TODO"
 target = "TODO"
 series = ["TODO"]
