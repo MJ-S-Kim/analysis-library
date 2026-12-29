@@ -55,15 +55,17 @@ def make_clean_records(cfg: dict, schema: PanelSchema, key: list[str]) -> pd.Dat
 
 
 def plant_problems(records: pd.DataFrame, cfg: dict, schema: PanelSchema) -> pd.DataFrame:
-    """Return a copy with repeated rows, returns, wrong dates and wrong units."""
+    """Return a copy with repeated rows, returns, wrong dates, units and spellings."""
     dirty = records.copy()
-    sizes = [cfg["n_negative"], cfg["n_wrong_year"], cfg["n_wrong_unit"]]
+    sizes = [cfg["n_negative"], cfg["n_wrong_year"], cfg["n_wrong_unit"], cfg["n_misspelled"]]
     # Choose separate rows, so that the number of findings can be compared with the settings.
     rows = np.random.default_rng(cfg["seed"]).choice(len(dirty), sum(sizes), replace=False)
-    negative, wrong_year, wrong_unit = np.split(rows, np.cumsum(sizes)[:-1])
+    negative, wrong_year, wrong_unit, misspelled = np.split(rows, np.cumsum(sizes)[:-1])
     dirty.loc[negative, schema.target] *= -1
     dirty.loc[wrong_year, schema.time] += pd.DateOffset(years=cfg["wrong_years_ahead"])
     dirty.loc[wrong_unit, schema.target] *= cfg["wrong_unit_factor"]
+    product = schema.series[0]
+    dirty.loc[misspelled, product] = dirty.loc[misspelled, product].str.lower()
     return pd.concat([dirty, dirty.tail(cfg["n_repeated"])], ignore_index=True)
 
 

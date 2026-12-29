@@ -25,8 +25,8 @@ def check_columns(records: pd.DataFrame) -> pd.DataFrame:
         - ``Q202``: text that is empty or only spaces.
         - ``Q203``: values of a less common type in a column of mixed types.
         - ``Q204``: a column with a single value, ignoring missing ones.
-        - ``Q205``: text that equals another value except for case or spaces.
-        - ``Q206``: codes that equal another value except for leading zeros.
+        - ``Q205``: less common spellings of a value, differing in case or spaces.
+        - ``Q206``: less common spellings of a value, differing in leading zeros.
 
     Raises:
         InvalidInputError: If the table is empty, column names repeat, or a
@@ -38,7 +38,7 @@ def check_columns(records: pd.DataFrame) -> pd.DataFrame:
         >>> records = pd.DataFrame({"product": ["A1", "a1 ", "B2"], "code": ["007", "7", None]})
         >>> found = check_columns(records)
         >>> found.loc[found["status"] != "ok", ["column", "n_affected"]].values.tolist()
-        [['code', 1], ['product', 2], ['code', 2]]
+        [['code', 1], ['product', 1], ['code', 1]]
     """
     require_table(records, [], "records")
     records = normalize_nulls(records)
@@ -76,20 +76,25 @@ def _count_problems(column: pd.Series) -> dict[str, int]:
 
     values = pd.Series(counts.index.astype(object))
     counts = pd.Series(counts.to_numpy())
-    by_type = counts.groupby(values.map(type).map(str)).sum()
+    types = values.map(type)
+    by_type = counts.groupby(types, sort=False).sum()
     problems["Q203"] = int(by_type.sum() - by_type.max()) if len(by_type) else 0
 
-    is_text = values.map(lambda value: isinstance(value, str)).astype(bool)
+    is_text = types.eq(str)
     text, counts = values[is_text], counts[is_text]
-    folded = text.map(lambda value: " ".join(value.split()).casefold())
+    folded = text.map(lambda value: "".join(value.split()).casefold())
     blank = folded == ""
     problems["Q202"] = int(counts[blank].sum())
-    text, counts, folded = text[~blank], counts[~blank], folded[~blank]
-    problems["Q205"] = int(counts[folded.duplicated(keep=False)].sum())
+    counts, folded = counts[~blank], folded[~blank]
+    problems["Q205"] = _count_less_common(counts, folded)
     # Compare folded text once per spelling, so that Q205 is not counted here again.
-    codes = folded[folded.map(lambda value: value.isdigit()).astype(bool)]
-    spellings = codes.drop_duplicates()
-    stripped = spellings.map(lambda value: value.lstrip("0"))
-    clash = spellings[stripped.duplicated(keep=False)]
-    problems["Q206"] = int(counts[folded.isin(clash)].sum())
+    counts = counts.groupby(folded, sort=False).sum()
+    without_zeros = counts.index.map(lambda value: value.lstrip("0"))
+    problems["Q206"] = _count_less_common(counts, without_zeros)
     return problems
+
+
+def _count_less_common(counts: pd.Series, groups: pd.Series | pd.Index) -> int:
+    """Count the records that do not use the most common notation of their group."""
+    grouped = counts.groupby(groups, sort=False)
+    return int((grouped.sum() - grouped.max()).sum())

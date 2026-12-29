@@ -30,7 +30,7 @@ predictions = run_backtest(
 )
 print(score(predictions, by=["lead"]))
 ```
-실데이터를 연결할 때는 [`templates/site/LOADER_GUIDE.md`](templates/site/LOADER_GUIDE.md)를 따라 로더를 작성합니다. 
+실데이터를 연결할 때는 [`templates/site/LOADER_GUIDE.md`](templates/site/LOADER_GUIDE.md)를 따라 로더를 작성합니다.
 
 | 모듈 | 하는 일 | 예시 | 방법과 가정 |
 |---|---|---|---|
@@ -38,4 +38,4 @@ print(score(predictions, by=["lead"]))
 | `panel` | 일·주·월 집계 | [`panel_synthetic.py`](examples/panel_synthetic.py) | [README](src/shipcast/panel/README.md) |
 | `backtest` | 모델 비교 | [`backtest_synthetic.py`](examples/backtest_synthetic.py) | [README](src/shipcast/backtest/README.md) |
 
- 저장소의 데이터는 모두 가상(synthetic)입니다.
+저장소의 데이터는 모두 가상(synthetic)입니다.

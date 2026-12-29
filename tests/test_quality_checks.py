@@ -1,4 +1,5 @@
 import importlib.util
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -73,8 +74,8 @@ def test_columns_find_each_notation_problem():
             "blank": ["a", " ", "", "b", "c", "d"],
             "mixed": ["a", "b", "c", "d", 1, 2.5],
             "constant": [1] * 6,
-            "spelling": ["A1", "a1", " A1", "B 2", "B  2", "C"],
-            "zeros": ["007", "7", "07", "8", "9", "10"],
+            "spelling": ["A1", "a1", " A1", "B 2", "B2", "C"],
+            "zeros": ["007", "7", "07", "8", "012A", "12A"],
         }
     )
     found = check_columns(records)
@@ -84,7 +85,7 @@ def test_columns_find_each_notation_problem():
         ("Q202", "blank", 2),
         ("Q203", "mixed", 2),
         ("Q204", "constant", 6),
-        ("Q205", "spelling", 5),
+        ("Q205", "spelling", 3),
         ("Q206", "zeros", 3),
     ]
 
@@ -99,7 +100,7 @@ def test_clean_columns_report_every_check_as_ok():
 def test_text_checks_work_for_every_text_dtype(dtype):
     records = pd.DataFrame({"code": pd.Series(["01", "1", "x", None], dtype=dtype)})
     found = check_columns(records)
-    assert found.loc["Q206", "n_affected"] == 2
+    assert found.loc["Q206", "n_affected"] == 1
     assert found.loc["Q201", "n_affected"] == 1
     assert found.loc["Q203", "status"] == "ok"
 
@@ -161,6 +162,27 @@ def test_extreme_values_are_judged_within_groups():
     assert grouped.loc["Q306", "n_affected"] == 1
 
 
+def test_values_that_cannot_be_judged_are_not_reported_as_ok():
+    records = make_records().assign(y=10)
+    records.loc[0, "y"] = 1_000_000
+    result = check_records(records, time="date", target="y")
+    assert result.loc["Q306", "status"] == "skipped"
+    assert result.loc["Q306", "note"].startswith("1 records not judged")
+    varied = pd.concat([records.assign(item="a"), make_records().assign(item="b")])
+    varied.iloc[-1, varied.columns.get_loc("y")] = 1_000_000
+    result = check_records(varied, time="date", target="y", by="item")
+    assert result.loc["Q306", ["status", "n_affected"]].tolist() == ["review", 1]
+    assert result.loc["Q306", "note"].startswith("1 records not judged")
+
+
+def test_infinite_target_is_extreme_and_has_no_share():
+    records = make_records().astype({"y": float})
+    records.loc[0, "y"] = np.inf
+    result = check_records(records, time="date", target="y")
+    assert result.loc["Q306", "n_affected"] == 1
+    assert result["target_share"].isna().all()
+
+
 def test_month_without_records_is_an_abrupt_change():
     days = pd.date_range("2025-01-01", "2025-08-31", freq="D")
     records = pd.DataFrame({"date": days[days.month != 4], "y": 1})
@@ -199,6 +221,12 @@ def test_panel_finds_each_kind_of_series():
     assert result.loc["Q402", "share"] == 1 / (7 + 7 + 2 + 7 + 7)
 
 
+def test_panel_shorter_than_inactive_periods_is_not_reported_as_ok():
+    panel = make_panel({"a": {0: 1, 1: 1}, "b": {1: 1}})
+    result = check_panel(panel, SCHEMA, min_periods=1, inactive_periods=2)
+    assert result.loc[["Q403", "Q404"], "status"].tolist() == ["skipped", "skipped"]
+
+
 def test_panel_rejects_data_it_cannot_judge():
     panel = make_panel({"a": {0: 1, 1: 2}})
     wrong_day = panel.assign(month=panel["month"] + pd.Timedelta(days=1))
@@ -231,7 +259,34 @@ def test_versions_find_each_problem():
     select_snapshot(sound, as_of=june, published_at="at", keys=["month"])
 
 
+def test_versions_without_any_publication_time_are_not_reported_as_ok():
+    plans = pd.DataFrame({"month": pd.to_datetime(["2025-05-01"]), "at": pd.to_datetime([None])})
+    result = check_versions(plans, keys="month", period="month", published_at="at")
+    assert result["status"].tolist() == ["fail", "skipped", "skipped", "skipped"]
+
+
 # --- join
+
+
+@pytest.mark.parametrize(
+    ("left_type", "right_type"),
+    [("object", "category"), ("category", "category"), ("string", "object")],
+)
+def test_join_matches_keys_across_text_types(left_type, right_type):
+    left = pd.DataFrame({"id": pd.Series(["a", "b", None], dtype=left_type), "y": [1, 2, 3]})
+    right = pd.DataFrame({"id": pd.Series(["b", "c", "c", None], dtype=right_type)})
+    result = check_join(left, right, on="id", relationship="one_to_one", target="y")
+    assert counts(result) == {
+        "Q601": 1, "Q602": 1, "Q603": 1, "Q604": 2, "Q605": 0, "Q606": 2, "Q607": 0,
+    }  # fmt: skip
+
+
+def test_checks_accept_an_index_named_like_a_key():
+    left = pd.DataFrame({"id": ["a", "a"], "y": [1, 1]}).set_index("id", drop=False)
+    result = check_join(left, left, on="id", relationship="one_to_one", target="y")
+    assert result.loc["Q607", "target_share"] == 1
+    panel = make_panel({"a": {0: 1}}).set_index("item", drop=False)
+    assert check_panel(panel, SCHEMA, min_periods=1, inactive_periods=1).loc["Q401", "status"]
 
 
 def test_join_counts_match_the_actual_merge():
@@ -272,11 +327,33 @@ def test_join_rejects_unknown_relationship_and_mixed_key_types():
     left = pd.DataFrame({"id": [1], "y": [1]})
     with pytest.raises(InvalidInputError, match="relationship"):
         check_join(left, left, on="id", relationship="many_to_many", target="y")
-    with pytest.raises(InvalidInputError, match="numeric in one table"):
+    with pytest.raises(InvalidInputError, match="has type"):
         check_join(left, left.astype({"id": str}), on="id", relationship="one_to_one", target="y")
 
 
-# --- examples
+# --- examples and guide
+
+
+def test_guide_reports_problems_that_span_parts(capsys):
+    guide = Path(__file__).parents[1] / "templates" / "site" / "LOADER_GUIDE.md"
+    find_keys, summarize = re.findall(
+        r"```python\n(.*?)```", guide.read_text(encoding="utf-8"), re.DOTALL
+    )
+    parts = [
+        pd.DataFrame({"id": ["a", "b", None, "c"], "y": [1, 2, 3, 4]}),
+        pd.DataFrame({"id": ["a", "b", "e", None], "y": [1, 9, 3, 4]}),
+    ]
+    scope = {
+        "pd": pd,
+        "read_parts": lambda: iter(parts),
+        "config": {"records": {"key": ["id"]}, "schema": {"target": "y"}},
+    }
+    with pytest.raises(InvalidInputError, match="null in 2 of 8"):
+        exec(find_keys, scope)
+    exec(summarize, scope)
+    whole = summarize_duplicates(pd.concat(parts), "id", target="y")
+    reported = scope["summary"].loc["Q101":"Q103", "n_affected"]
+    assert reported.tolist() == whole.loc["Q101":"Q103", "n_affected"].tolist() == [2, 1, 2]
 
 
 def load_example(name, monkeypatch):
@@ -301,6 +378,7 @@ def test_example_checks_find_what_the_config_plants(monkeypatch):
     assert found.loc["Q302", "n_affected"] == planted["n_wrong_year"]
     assert found.loc["Q304", "n_affected"] == planted["n_negative"]
     assert found.loc["Q306", "n_affected"] == planted["n_wrong_unit"]
+    assert check_columns(dirty).loc["Q205", "n_affected"] == planted["n_misspelled"]
     duplicates = summarize_duplicates(dirty, key, target=schema.target)
     assert duplicates.loc["Q102", "n_affected"] == planted["n_repeated"]
 

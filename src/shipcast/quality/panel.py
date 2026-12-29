@@ -3,7 +3,7 @@
 import pandas as pd
 
 from shipcast.exceptions import InvalidInputError
-from shipcast.quality._findings import finding, to_table
+from shipcast.quality._findings import finding, skipped, to_table
 from shipcast.quality._inputs import (
     as_float,
     normalize_nulls,
@@ -92,6 +92,12 @@ def check_panel(
         finding(code, len(members), n_series, target_share=share_of(value, series.isin(members)))
         for code, members in flagged.items()
     ]
+    if n_periods <= inactive_periods:
+        # No series can be inactive that long, so finding none would prove nothing.
+        reason = f"inactive_periods is {inactive_periods}, but the panel has {n_periods} periods"
+        rows = [
+            skipped(row["code"], reason) if row["code"] in ("Q403", "Q404") else row for row in rows
+        ]
     return to_table(rows)
 
 

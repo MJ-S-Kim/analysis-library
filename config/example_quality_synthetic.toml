@@ -43,6 +43,7 @@ n_negative = 4
 n_wrong_year = 3
 n_wrong_unit = 2
 wrong_unit_factor = 1000
+n_misspelled = 4
 n_unmatched_documents = 10
 wrong_years_ahead = 40
 late_series = { product = "P3", customer_group = "B", first_day = "2025-07-01" }

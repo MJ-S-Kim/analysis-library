@@ -48,7 +48,7 @@
 5. **구현과 추출**: 작은 기간으로 먼저 시험합니다. `../shipcast/.venv/Scripts/python.exe loader.py`로 `extract`를 실행해 결과를 저장합니다. 전체 기간으로 넓히거나 원본, 추출 설정, 추출 코드가 바뀌면 다시 실행합니다. `load`는 저장된 결과만 읽습니다.
 6. **기록이 없는 기간의 뜻 확인**: 전체 기록의 첫 기간부터 마지막 기간까지 모든 계열에 같은 범위를 적용합니다. 신규 계열이 생기기 전이나 단종 후까지 포함해, 기록이 없는 기간을 모두 수요 0으로 봐도 되는지 사용자에게 묻습니다. 확인된 경우에만 `config.toml`의 `fill_value = 0` 주석을 풉니다.
 7. **검사**: `../shipcast/.venv/Scripts/python.exe check_loader.py`를 실행합니다. `freq`나 `fill_value`만 바꿨다면 추출을 반복할 필요 없이 이 단계부터 실행합니다.
-8. **품질 점검**: `config.toml`의 `[quality.*]`를 채우고 `../shipcast/.venv/Scripts/python.exe check_quality.py`를 실행합니다. `ok`가 아닌 항목을 번호, 컬럼, 건수로 사용자에게 보고합니다. `skipped`는 통과가 아니라 **확인하지 못했다**는 뜻이므로 이유와 함께 보고합니다. 번호의 뜻은 `shipcast/src/shipcast/quality/README.md`에 있습니다.
+8. **품질 점검**: `config.toml`의 `[quality.*]`를 채우고 `../shipcast/.venv/Scripts/python.exe check_quality.py`를 실행합니다. `ok`가 아닌 항목을 번호, 컬럼, 건수로 사용자에게 보고합니다. `skipped`는 통과가 아니라 **확인하지 못했다**는 뜻이므로 이유와 함께 보고합니다. 번호의 뜻은 `../shipcast/src/shipcast/quality/README.md`에 있습니다. Q401은 `fill_value`를 적용하지 않은 패널로 점검하므로, 6단계에서 그 기간이 수요 0으로 확인되어 `fill_value = 0`을 켰다면 해결된 것으로 봅니다(휴일이 있는 일 단위에서는 계속 나옵니다).
 
 ### 고유 키 정하기
 고유 키가 없으면 다음 단계로 넘어가지 않습니다. 같은 날짜, 품목, 수량의 행이 두 번 나왔을 때 두 번 일어난 거래인지 두 번 기록된 것인지는 키로만 구분할 수 있습니다.
@@ -117,7 +117,7 @@ for part in read_parts():
 
 records = pd.concat(problems, ignore_index=True)
 summary = summarize_duplicates(records, key, target=target)
-print(summary.loc["Q101":"Q103", "n_records"])
+print(summary.loc["Q101":"Q103", "n_affected"])
 ```
 
 ## 5. 하지 말 것

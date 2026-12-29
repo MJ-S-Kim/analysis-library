@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import pandas as pd
 
 from shipcast.exceptions import InvalidInputError
-from shipcast.quality._findings import finding, to_table
+from shipcast.quality._findings import finding, skipped, to_table
 from shipcast.quality._inputs import (
     column_names,
     normalize_nulls,
@@ -64,14 +64,16 @@ def check_versions(
 
     published = plans[published_at]
     dated = plans[published.notna()]
+    rows = [finding("Q501", int(published.isna().sum()), len(plans), column=published_at)]
+    if dated.empty:
+        reason = "no publication times"
+        return to_table(rows + [skipped(code, reason) for code in ("Q502", "Q503", "Q504")])
+
     n_versions = dated.drop_duplicates().groupby(keys, observed=True).size()
-    return to_table(
-        [
-            finding("Q501", int(published.isna().sum()), len(plans), column=published_at),
-            finding("Q502", int(dated.duplicated().sum()), len(plans), column=published_at),
-            finding(
-                "Q503", int((published > plans[period]).sum()), len(plans), column=published_at
-            ),
-            finding("Q504", int((n_versions == 1).sum()), len(n_versions), column=published_at),
-        ]
-    )
+    late = published > plans[period]
+    rows += [
+        finding("Q502", int(dated.duplicated().sum()), len(plans), column=published_at),
+        finding("Q503", int(late.sum()), len(plans), column=published_at),
+        finding("Q504", int((n_versions == 1).sum()), len(n_versions), column=published_at),
+    ]
+    return to_table(rows)

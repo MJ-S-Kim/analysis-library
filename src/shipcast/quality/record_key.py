@@ -112,9 +112,7 @@ def summarize_duplicates(
         similar_on = column_names(similar_on)
     require_table(records, [target, *similar_on], "records")
     volume = as_float(records, target)
-    # Parts read separately can repeat index labels. Use positions for volume lookups.
     records = normalize_nulls(records)
-    records.index = pd.RangeIndex(len(records))
 
     # Each check leaves out the rows counted before it, so that a row has a single explanation.
     null_key = records[key].isna().any(axis=1)
@@ -136,8 +134,8 @@ def summarize_duplicates(
         repeated = sound.duplicated(similar_on)
         affected["Q104"] = repeated.reindex(records.index, fill_value=False)
     rows = [
-        finding(code, int(rows.sum()), len(records), target_share=share_of(volume, rows))
-        for code, rows in affected.items()
+        finding(code, int(marked.sum()), len(records), target_share=share_of(volume, marked))
+        for code, marked in affected.items()
     ]
     if not similar_on:
         rows.append(skipped("Q104", "no columns to compare outside the key"))
