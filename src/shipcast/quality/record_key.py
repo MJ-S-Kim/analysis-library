@@ -136,7 +136,8 @@ def summarize_duplicates(
     null_key = records[key].isna().any(axis=1)
     try:
         copy = records.duplicated() & ~null_key
-    except TypeError as error:
+    except (TypeError, NotImplementedError) as error:
+        # Arrow raises NotImplementedError for list columns instead of TypeError.
         raise InvalidInputError(f"records has values that cannot be compared: {error}") from error
     distinct = records[~null_key & ~copy]
     conflict = distinct.duplicated(key, keep=False)

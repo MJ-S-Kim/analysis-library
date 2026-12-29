@@ -135,6 +135,13 @@ def test_rejects_records_that_cannot_be_compared():
         validate_record_key(repeated, KEY)
 
 
+def test_rejects_arrow_lists_outside_the_key():
+    pa = pytest.importorskip("pyarrow")
+    tags = pd.array([["a"], ["b"]], dtype=pd.ArrowDtype(pa.list_(pa.string())))
+    with pytest.raises(InvalidInputError, match="cannot be compared"):
+        summarize_duplicates(make_records(2).assign(tags=tags), KEY, target="y")
+
+
 def test_rejects_boolean_target():
     with pytest.raises(InvalidInputError, match="numeric"):
         summarize_duplicates(pd.DataFrame({"id": [1, 2], "y": [True, False]}), "id", target="y")
