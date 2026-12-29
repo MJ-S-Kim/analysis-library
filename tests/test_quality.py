@@ -47,6 +47,69 @@ def test_every_planted_problem_is_counted_once():
     pd.testing.assert_frame_equal(dirty, before)
 
 
+def test_records_with_several_problems_are_counted_once():
+    records = pd.DataFrame(
+        [
+            (None, "A", 1),
+            (None, "A", 1),  # also identical to the row above
+            ("D1", "A", 2),
+            ("D2", "A", 2),  # also similar to D1
+            ("D2", "A", 4),
+        ],
+        columns=["document", "item", "y"],
+    )
+    for ordered in (records, records.iloc[::-1]):
+        summary = summarize_duplicates(ordered, ["document"], target="y")
+        assert summary["n_records"].tolist() == [2, 0, 2, 0]
+        np.testing.assert_allclose(summary["target_share"], [0.2, 0, 0.6, 0])
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        # 0/0 in a nullable column is NaN, not NA, in pandas 2.
+        pd.array([0, 1], dtype="Float64") / pd.array([0, 1], dtype="Float64"),
+        pd.array([None, 1], dtype="Int64"),
+        pd.array([None, "a"], dtype="string"),
+        pd.Categorical([None, "a"]),
+        pd.to_datetime([None, "2025-01-01"]),
+        [None, "a"],
+    ],
+)
+def test_null_in_key_is_found_in_every_dtype(values):
+    records = pd.DataFrame({"id": values, "y": [1, 3]})
+    with pytest.raises(InvalidInputError, match="null in 1 of 2"):
+        validate_record_key(records, ["id"])
+    summary = summarize_duplicates(records, ["id"], target="y")
+    assert summary.loc["Q101", ["n_records", "target_share"]].tolist() == [1, 0.25]
+
+
+@pytest.mark.parametrize("dtype", ["float64", "Float64", "Int64", "int64[pyarrow]"])
+def test_null_target_adds_to_the_count_but_not_to_the_share(dtype):
+    if "pyarrow" in dtype:
+        pytest.importorskip("pyarrow")
+    records = pd.DataFrame({"id": [1, 1, 2], "y": pd.array([5, None, 15], dtype=dtype)})
+    summary = summarize_duplicates(records, ["id"], target="y")
+    assert summary.loc["Q103", ["n_records", "target_share"]].tolist() == [2, 0.25]
+
+
+def test_share_of_the_smallest_integer_is_positive():
+    records = pd.DataFrame({"id": [1, 1, 2], "y": np.array([-128, 0, 127], dtype="int8")})
+    summary = summarize_duplicates(records, ["id"], target="y")
+    assert summary.loc["Q103", "target_share"] == 128 / 255
+
+
+def test_rejects_records_that_cannot_be_compared():
+    records = make_records(4)
+    with pytest.raises(InvalidInputError, match="cannot be compared"):
+        summarize_duplicates(records.assign(tags=[["a"]] * 4), KEY, target="y")
+    repeated = pd.concat([records, records[["line"]]], axis=1)
+    with pytest.raises(InvalidInputError, match="repeated column names"):
+        summarize_duplicates(repeated, KEY, target="y")
+    with pytest.raises(InvalidInputError, match="repeated column names"):
+        validate_record_key(repeated, KEY)
+
+
 def test_row_number_as_key_passes_but_duplicates_stay_visible():
     records = pd.concat([make_records(), make_records().iloc[:5]], ignore_index=True)
     records["row_number"] = range(len(records))

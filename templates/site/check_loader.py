@@ -20,17 +20,16 @@ from shipcast.quality import summarize_duplicates, validate_record_key
 def main() -> None:
     config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
     schema = PanelSchema(**{**config["schema"], "series": tuple(config["schema"]["series"])})
-
     key = config["records"]["key"]
 
     table = load(config)
+    # Everything printed below comes from the real data. Do not send it outside, not even
+    # in a bug report or to an external AI service.
     # Print the counts first, so that they are visible when the key is rejected.
     print(summarize_duplicates(table, key, target=schema.target).to_string(), end="\n\n")
     validate_record_key(table, key)
     panel = build_panel(table, schema, **config["panel"])
 
-    # These lines show figures from the real data. Do not send them outside, not even
-    # in a bug report or to an external AI service.
     print(f"loaded rows      : {len(table):,}")
     print(f"panel rows       : {len(panel):,}")
     print(f"series           : {len(panel[list(schema.series)].drop_duplicates()):,}")
@@ -41,7 +40,6 @@ def main() -> None:
     print(f"loaded total     : {_total(table[schema.target]):,} (compare with the source)")
     print(f"panel total      : {_total(panel[schema.target]):,} (includes filled periods)")
     print("OK: the key is unique and build_panel completed.")
-
     print("Review Q104 if it is not ok, and verify the dates and totals against the source.")
 
 

@@ -4,7 +4,8 @@
 # Never write passwords or tokens here. Read them from environment variables.
 
 [source]
-# Free-form settings used only by loader.py, such as table names or read sizes.
+# Free-form settings used only by loader.py, such as table names, read sizes or the key
+# columns of each source when there are several.
 
 [paths]
 # Output of extract() and input of load(), relative to the copied folder.

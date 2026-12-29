@@ -25,7 +25,8 @@ def validate_record_key(records: pd.DataFrame, key: Sequence[str]) -> None:
 
     Raises:
         InvalidInputError: If ``key`` is empty, its columns are missing or
-            contain nulls, or several records share a key.
+            contain nulls, column names are repeated, or several records share
+            a key.
 
     Examples:
         >>> import pandas as pd
@@ -38,7 +39,7 @@ def validate_record_key(records: pd.DataFrame, key: Sequence[str]) -> None:
         shipcast.exceptions.InvalidInputError: key ['document'] is shared by 2 of 2 records
     """
     key = _validate_columns(records, key)
-    n_null = int(records[key].isna().any(axis=1).sum())
+    n_null = int(_has_null(records[key]).sum())
     if n_null:
         raise InvalidInputError(f"key {key} is null in {n_null} of {len(records)} records")
     n_shared = int(records.duplicated(key, keep=False).sum())
@@ -73,17 +74,21 @@ def summarize_duplicates(
         - ``target_share``: their share of the total absolute target. NaN if
           that total is zero.
 
-        The codes are as follows.
+        Each record is counted under the first code that applies, so the
+        counts and shares can be added up. Records without a target add to the
+        count but not to the share.
 
         - ``Q101``: records with a null in the key.
         - ``Q102``: repeated copies of a fully identical record, not counting
           the first.
         - ``Q103``: records that share a key but differ in other columns.
-        - ``Q104``: records that repeat an earlier one with a different key.
+        - ``Q104``: records whose key is sound but whose compared columns
+          repeat an earlier record.
 
     Raises:
-        InvalidInputError: If ``key`` is empty, columns are missing, or the
-            target is not numeric.
+        InvalidInputError: If ``key`` is empty, columns are missing or have
+            repeated names, the target is not numeric, or a column holds values
+            that cannot be compared, such as lists.
 
     Examples:
         >>> import pandas as pd
@@ -111,14 +116,18 @@ def summarize_duplicates(
     if not pd.api.types.is_numeric_dtype(records[target]):
         raise InvalidInputError(f"{target!r} must be a numeric column")
 
-    null_key = records[key].isna().any(axis=1)
-    copy = records.duplicated()
-    # Leave out rows already counted above, so that each row has a single explanation.
+    # Each check leaves out the rows counted before it, so that a row has a single explanation.
+    null_key = _has_null(records[key])
+    try:
+        copy = records.duplicated() & ~null_key
+    except TypeError as error:
+        raise InvalidInputError(f"records has values that cannot be compared: {error}") from error
     distinct = records[~null_key & ~copy]
     conflict = distinct.duplicated(key, keep=False)
-    one_per_key = distinct.drop_duplicates(key)
+    sound = distinct[~conflict]
 
-    volume = records[target].abs().astype(float)
+    # Convert first: the absolute value of -128 does not fit in int8.
+    volume = pd.Series(records[target].to_numpy(dtype=float, na_value=np.nan)).abs()
     rows = [
         _summary_row("Q101", "null in key", volume[null_key], volume, "fail"),
         _summary_row("Q102", "identical records", volume[copy], volume, "fail"),
@@ -127,7 +136,7 @@ def summarize_duplicates(
         ),
     ]
     if similar_on:
-        repeated = one_per_key.duplicated(similar_on)
+        repeated = sound.duplicated(similar_on)
         affected = volume[repeated[repeated].index]
         rows.append(_summary_row("Q104", "different key, same values", affected, volume, "review"))
     else:
@@ -145,15 +154,28 @@ def _summary_row(
     return code, check, status_if_found if len(affected) else "ok", len(affected), share
 
 
+def _has_null(columns: pd.DataFrame) -> pd.Series:
+    """Tell for each row whether any of its values is null."""
+    null = columns.isna()
+    for name, dtype in columns.dtypes.items():
+        # In nullable columns isna() can miss NaN, which pandas 2 keeps apart from NA.
+        if dtype.kind == "f":
+            null[name] |= np.isnan(columns[name].to_numpy(dtype=float, na_value=np.nan))
+    return null.any(axis=1)
+
+
 def _validate_columns(records: pd.DataFrame, key: Sequence[str]) -> list[str]:
-    """Return the key as a list after checking that its columns exist."""
+    """Return the key as a list of distinct names after checking that its columns exist."""
     # A plain string would be split into characters.
-    key = [key] if isinstance(key, str) else list(key)
+    key = [key] if isinstance(key, str) else list(dict.fromkeys(key))
     if not key:
         raise InvalidInputError("key must name at least one column")
     missing = sorted(set(key) - set(records.columns))
     if missing:
         raise InvalidInputError(f"records is missing key columns: {missing}")
+    repeated = records.columns[records.columns.duplicated()].unique().tolist()
+    if repeated:
+        raise InvalidInputError(f"records has repeated column names: {repeated}")
     if records.empty:
         raise InvalidInputError("records is empty")
     return key

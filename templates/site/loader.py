@@ -42,8 +42,9 @@ def extract(config: dict) -> None:
     #   misses those that span two. Several legitimate events can share the same series
     #   and date, so only a key from the source can tell them from duplicates.
     # - Required for every source: collect its key columns from all parts and call
-    #   shipcast.quality.validate_record_key(). If it fails, report the counts from
-    #   summarize_duplicates() and stop. The user decides which records to remove.
+    #   shipcast.quality.validate_record_key(). If it fails, stop. Read only the records
+    #   with a null or shared key again, and report the counts from summarize_duplicates().
+    #   The user decides which records to remove.
     # - Never number the rows to obtain a key. It always passes and hides duplicates.
 
     # Step 3. Join other tables, if there are any.
