@@ -2,8 +2,9 @@
 
 Run it from the copied folder with the Python interpreter in LOADER_GUIDE.md.
 
-A date or quantity column can have the right type but the wrong meaning.
-Confirm the column choices with the user even if the script prints OK.
+It checks the format only. A date or quantity column with the right type but the
+wrong meaning passes as well. Confirm the column choices with the user
+even if the script prints OK.
 """
 
 import tomllib

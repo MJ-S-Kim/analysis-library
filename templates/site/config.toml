@@ -22,7 +22,8 @@ time = "TODO"
 target = "TODO"
 
 # A list, even for one column. Choose the columns that identify what to forecast.
-# Including a unique transaction ID would create a separate series for every row.
+# The more finely they split the data, the more periods without demand each series has.
+# At the extreme, a transaction ID would create a separate series for every row.
 series = ["TODO"]
 
 # Period to aggregate to: "D" for days, "W-MON" for weeks from Monday, "MS" for months.
@@ -34,6 +35,5 @@ freq = "D"
 # Uncomment only after the user confirms that a period without records means no demand.
 # If the data is merely missing, the zeros teach a drop in demand that never happened.
 # Every series is filled over the whole range, even before its first and after its last record.
-# Use a number. Booleans become quantities (true adds one unit per gap, false adds zero).
 # Leave the line commented to keep gaps absent.
 # fill_value = 0

@@ -38,14 +38,17 @@ def extract(config: dict) -> None:
     #   and mixed units. The user decides what to do with each.
     # - Do not fill nulls or remove outliers on your own. A surge at the end of a month
     #   can be real demand, and it is what the forecast has to learn.
-    # - Check for duplicates across all parts using the confirmed source row key.
-    #   Several legitimate events can share the same series and date.
+    # - Check for duplicates over all parts together, because a check within each part
+    #   misses those that span two. Use the confirmed source row key, since several
+    #   legitimate events can share the same series and date.
 
     # Step 3. Join other tables, if there are any.
     # - Set validate= to the expected relationship in every merge. "many_to_many"
     #   skips uniqueness checks. Check for null keys first because pandas matches them.
-    # - Keep versioned plans and their publication times separate from actuals.
-    #   Joining every revision to a shipment repeats its quantity.
+    # - An unexpected one-to-many match repeats the target, so the total grows.
+    # - Keep versioned plans in their own table with their publication times. Joining
+    #   every revision to a shipment repeats its quantity, and without the publication
+    #   time a later revision leaks future information into the forecast.
     # - Compare row counts and target totals before and after each join. Preserve
     #   unmatched rows and report their count and share of the volume.
 
