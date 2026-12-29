@@ -38,9 +38,9 @@ def build_panel(
 
     Raises:
         InvalidInputError: If columns are missing or have a wrong type, values
-            are null or infinite, filling would risk rounding integers,
-            ``fill_value`` is not finite, or ``schema.freq`` does not describe
-            periods stamped with their first day.
+            are null or infinite, ``fill_value`` is not finite, or
+            ``schema.freq`` does not describe periods stamped with their first
+            day.
 
     Examples:
         >>> import pandas as pd
@@ -63,15 +63,13 @@ def build_panel(
     """
     offset = _period_offset(schema.freq)
     _validate_records(records, schema)
-    if fill_value is not None and not (
-        pd.api.types.is_integer(fill_value)
-        or (pd.api.types.is_float(fill_value) and np.isfinite(fill_value))
-    ):
-        raise InvalidInputError(f"fill_value must be a finite number, got {fill_value!r}")
+    if fill_value is not None and not np.isfinite(fill_value):
+        raise InvalidInputError(f"fill_value must be finite, got {fill_value}")
 
     keys = list(schema.keys)
-    stamped = records[[*schema.series, schema.target]].copy(deep=False)
-    stamped[schema.time] = _period_start(records[schema.time], offset)
+    stamped = records[[*keys, schema.target]].assign(
+        **{schema.time: _period_start(records[schema.time], offset)}
+    )
     # pandas 3 can sum in float16, which overflows even at 40,000 + 40,000.
     if stamped[schema.target].dtype == np.float16:
         stamped[schema.target] = stamped[schema.target].astype(np.float32)
@@ -103,7 +101,8 @@ def _period_start(times: pd.Series, offset: pd.offsets.BaseOffset) -> pd.Datetim
         return days
     # Offsets work on one date at a time, so convert each distinct day only once.
     start_by_day = {day: offset.rollback(day) for day in days.unique()}
-    return days.map(start_by_day).astype(days.dtype)
+    # Mapping a Series is far faster than mapping an index in pandas 3.
+    return pd.DatetimeIndex(pd.Series(days).map(start_by_day), dtype=days.dtype)
 
 
 def _fill_periods(
@@ -115,8 +114,6 @@ def _fill_periods(
     series = panel[list(schema.series)]
     first = ~series.duplicated()
     observed = series[first]
-    if len(observed) * len(periods) == len(panel):
-        return panel
 
     # groupby sorts by series, then time. Each series occupies one block in the grid.
     series_number = first.to_numpy().cumsum() - 1
@@ -135,25 +132,9 @@ def _fill_periods(
 
 
 def _append_fill_value(target: pd.Series, fill_value: float) -> pd.Series:
-    """Choose a common numeric type without silently rounding integer totals."""
-    dtype = target.to_numpy().dtype
-    if (
-        float(fill_value).is_integer()
-        and np.iinfo(np.int64).min <= int(fill_value) <= np.iinfo(np.uint64).max
-    ):
-        fill_value = int(fill_value)
-        fill_type = np.min_scalar_type(fill_value)
-        if dtype.kind in "iu" and np.iinfo(dtype).min <= fill_value <= np.iinfo(dtype).max:
-            fill_type = dtype
-    else:
-        fill_type = np.dtype(float)
-
-    # Mixing uint64 and signed integers can also promote to float64.
-    if np.result_type(dtype, fill_type).kind == "f":
-        if dtype.kind in "iu" and max(abs(int(target.min())), abs(int(target.max()))) > 2**53:
-            raise InvalidInputError("fill_value would require converting large integers to floats")
-        if float(fill_value) != fill_value:
-            raise InvalidInputError("fill_value cannot be represented exactly as a float")
+    """Append the fill value, keeping integer totals as integers if it is a whole number."""
+    is_whole = float(fill_value).is_integer()
+    fill_type = np.min_scalar_type(int(fill_value)) if is_whole else float
     return pd.concat([target, pd.Series([fill_value], dtype=fill_type)], ignore_index=True)
 
 
@@ -180,5 +161,5 @@ def _validate_records(records: pd.DataFrame, schema: PanelSchema) -> None:
     # In nullable columns isna() can miss NaN, which pandas 2 keeps apart from NA.
     for name in (*schema.series, schema.target):
         column = records[name]
-        if column.dtype.kind in "fc" and not np.isfinite(column.to_numpy()).all():
+        if column.dtype.kind == "f" and not np.isfinite(column.to_numpy()).all():
             raise InvalidInputError(f"{name!r} contains NaN or infinite values")
