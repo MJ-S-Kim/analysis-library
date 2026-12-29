@@ -16,9 +16,6 @@ _MAIN, _CONTRAST = "#257de0", "#f47230"
 _SURFACE, _TEXT, _MUTED, _GRID = "#ffffff", "#191919", "#666666", "#e4e4e4"
 _WIDTH, _HEIGHT, _DPI = 9.0, 4.2, 200
 _MAX_PANELS = 8
-_REFERENCE_LABEL = "white noise (approx. 95%)"
-_PLAN_LABELS = ("monthly net error", "within-month cancellation")
-_SHARE_TOP = 1.03
 
 
 def plot_trend(trend: pd.DataFrame, shifts: pd.DataFrame | None = None) -> Figure:
@@ -75,12 +72,7 @@ def plot_correlation(table: pd.DataFrame, title: str = "Correlation by lag") -> 
     """
     figure, (axes,) = _figure(title)
     axes.fill_between(
-        table["lag"],
-        -table["limit"],
-        table["limit"],
-        color=_GRID,
-        linewidth=0,
-        label=_REFERENCE_LABEL,
+        table["lag"], -table["limit"], table["limit"], color=_GRID, linewidth=0, label="noise (95%)"
     )
     axes.bar(table["lag"], table["correlation"], width=0.5, color=_MAIN, label="correlation")
     axes.axhline(0, color=_MUTED, linewidth=1)
@@ -186,7 +178,7 @@ def plot_concentration(ranking: pd.DataFrame) -> Figure:
     figure, (axes,) = _figure("Cumulative share of volume by rank")
     marker = "o" if len(ranking) <= 30 else None
     axes.plot(ranking["rank"], ranking["cumulative_share"], color=_MAIN, linewidth=2, marker=marker)
-    axes.set_ylim(0, _SHARE_TOP)
+    axes.set_ylim(0, 1.03)
     axes.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
     axes.xaxis.set_major_locator(MaxNLocator(integer=True))
     axes.set_xlabel("rank by volume")
@@ -202,10 +194,8 @@ def plot_plan_error(errors: pd.DataFrame) -> Figure:
     figure, (axes,) = _figure("Plan error relative to actuals")
     volume, timing = errors["volume_error"], errors["timing_error"]
     style = {"width": 18, "edgecolor": _SURFACE, "linewidth": 1}
-    axes.bar(errors["month"], volume, color=_MAIN, label=_PLAN_LABELS[0], **style)
-    axes.bar(
-        errors["month"], timing, bottom=volume, color=_CONTRAST, label=_PLAN_LABELS[1], **style
-    )
+    axes.bar(errors["month"], volume, color=_MAIN, label="wrong monthly volume", **style)
+    axes.bar(errors["month"], timing, bottom=volume, color=_CONTRAST, label="wrong timing", **style)
     axes.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
     _legend(axes)
     return figure
@@ -226,11 +216,10 @@ def _draw_pattern(axes: Axes, pattern: pd.DataFrame) -> None:
         pattern["days_left"], pattern["cumulative_median"], color=_MAIN, linewidth=2, label="median"
     )
     # Time runs to the right, towards the last business day.
-    if pattern["days_left"].max() > 0:
-        axes.set_xlim(pattern["days_left"].max(), 0)
+    axes.set_xlim(pattern["days_left"].max(), 0)
     # Returns can put cumulative net volume outside the usual percentage range.
     axes.set_ylim(
-        min(0, pattern["cumulative_q25"].min()), max(_SHARE_TOP, pattern["cumulative_q75"].max())
+        min(0, pattern["cumulative_q25"].min()), max(1.03, pattern["cumulative_q75"].max())
     )
     axes.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
     axes.xaxis.set_major_locator(MaxNLocator(5, integer=True))

@@ -37,11 +37,6 @@ from shipcast.quality._inputs import (
 )
 from shipcast.schema import PanelSchema
 
-_CURVE_COLUMNS = ("median_share", "cumulative_q25", "cumulative_median", "cumulative_q75")
-_CURVE_QUANTILES = (0.25, 0.5, 0.75)
-_CONCENTRATION_SHARE = 0.8
-_SHARE_TOLERANCE = 1e-12
-
 
 @dataclass(frozen=True)
 class EdaSettings:
@@ -130,11 +125,9 @@ def run_eda(
     """
     if companions is None and (plan is not None or drivers):
         raise InvalidInputError("plan and drivers need companions")
-    require_table(records, [*schema.keys, schema.target], "records")
-    if len(set(schema.keys)) != len(schema.keys):
-        raise InvalidInputError("series and time columns must be distinct")
-    records = records.reset_index(drop=True)
     drivers = column_names(drivers)
+    # An index with the name of a column would make grouping ambiguous.
+    records = records.reset_index(drop=True)
     panel = build_panel(records, schema, fill_value=settings.fill_value)
     result = EdaResult(schema, settings)
 
@@ -194,8 +187,8 @@ def _required(settings: EdaSettings, name: str) -> tuple[str, ...]:
 
 def _require_filled(settings: EdaSettings) -> None:
     """Explain that intermittency cannot be judged without zeros."""
-    if settings.fill_value != 0:
-        raise InvalidInputError("intermittency needs fill_value=0 for periods without records")
+    if settings.fill_value is None:
+        raise InvalidInputError("fill_value is not set, so no demand and no data look alike")
 
 
 def _profile_facts(table: pd.DataFrame) -> dict[str, Any]:
@@ -262,15 +255,14 @@ def _autocorrelation(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSett
 def _monthly_pattern(
     records: pd.DataFrame, schema: PanelSchema, settings: EdaSettings, by: tuple[str, ...]
 ) -> Outcome:
-    require_free_names(by, _CURVE_COLUMNS)
     pattern = _complete_months(records, schema, settings, by)
     # Months have different lengths. Keep only days that exist in every month.
     shortest = pattern.groupby([*by, "month"], observed=True).size().min()
     pattern = pattern[pattern["days_left"] < shortest]
     grouped = pattern.groupby([*by, "days_left"], observed=True)
-    table = grouped["cumulative_share"].quantile(_CURVE_QUANTILES).unstack()
-    table.columns = _CURVE_COLUMNS[1:]
-    table.insert(0, _CURVE_COLUMNS[0], grouped["share"].median())
+    table = grouped["cumulative_share"].quantile([0.25, 0.5, 0.75]).unstack()
+    table.columns = ["cumulative_q25", "cumulative_median", "cumulative_q75"]
+    table.insert(0, "median_share", grouped["share"].median())
     table = table.reset_index().sort_values(
         [*by, "days_left"], ascending=[True] * len(by) + [False]
     )
@@ -287,7 +279,8 @@ def _complete_months(
     pattern = monthly_pattern(records, schema, by=by, **calendar)
     if pattern.empty:
         raise InsufficientHistoryError("no month with a positive total")
-    # Check coverage before volumes are netted, rolled to working days or filtered by group.
+    # Judge by the dates of all records. A single group may simply ship rarely, and a
+    # month without volume has no pattern but may still be complete.
     days = business_calendar(**calendar)
     first = records[schema.time].min().date()
     last = records[schema.time].max().date()
@@ -358,7 +351,7 @@ def _demand_types(records: pd.DataFrame, schema: PanelSchema, settings: EdaSetti
     if not settings.demand_freqs:
         raise InvalidInputError("demand_freqs is not set")
     tables, facts = [], []
-    for freq in column_names(settings.demand_freqs):
+    for freq in settings.demand_freqs:
         at_freq = replace(schema, freq=freq)
         panel = build_panel(records, at_freq, fill_value=settings.fill_value)
         classes = classify_demand(panel, at_freq, **_calendar(freq, settings))
@@ -381,11 +374,10 @@ def _demand_classes(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSetti
 def _concentration(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSettings) -> Outcome:
     table = concentration(panel, schema, by=_required(settings, "rank_by"))
     # The first rank at which the target share is reached, not the last one below it.
-    n_for_80 = int((table["cumulative_share"] < _CONCENTRATION_SHARE - _SHARE_TOLERANCE).sum()) + 1
+    n_for_80 = int((table["cumulative_share"] < 0.8 - 1e-12).sum()) + 1
     return table, {
         "n_groups": len(table),
         "largest_share": table["share"].iloc[0],
-        "threshold": _CONCENTRATION_SHARE,
         "n_for_80": n_for_80,
         "share_for_80": n_for_80 / len(table),
     }
@@ -446,7 +438,6 @@ def _plan_error(
     defined = table.dropna(subset=["wape"])
     worst = defined.loc[defined["wape"].idxmax()] if not defined.empty else None
     return table, {
-        "n_months": len(table),
         "n_defined": len(defined),
         "worst_month": worst["month"] if worst is not None else pd.NaT,
         "worst": worst["wape"] if worst is not None else np.nan,

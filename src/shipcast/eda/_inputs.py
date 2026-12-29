@@ -77,7 +77,7 @@ def require_free_names(by: Sequence[str], results: Sequence[str]) -> None:
 
 
 def business_calendar(weekmask: str, holidays: Sequence[date | str]) -> np.busdaycalendar:
-    """Use local dates for holidays just as for the records."""
+    """Return the working days, or raise if the settings cannot be read."""
     try:
         days = [pd.Timestamp(day).date() for day in holidays]
         return np.busdaycalendar(weekmask=weekmask, holidays=np.array(days, dtype="datetime64[D]"))

@@ -45,7 +45,7 @@ def classify_demand(
             Both defaults come from Syntetos, Boylan and Croston (2005) and are
             starting points to be checked against the data.
         weekmask: Working days from Monday to Sunday, such as ``"1111100"``, for
-            daily panels only. Days off are excluded from counts and volumes.
+            daily panels only. Days off without demand are then ignored.
             Otherwise, demand on every working day has an interval of 1.4 days
             and counts as infrequent.
         holidays: Further days off, used only with ``weekmask``.
@@ -54,13 +54,13 @@ def classify_demand(
         One row per series with ``n_periods``, ``n_active`` (periods with positive
         demand), ``volume``, ``volume_share``, ``adi``, ``cv2`` and ``type``:
         ``smooth``, ``erratic``, ``intermittent``, ``lumpy``, ``too_few`` (a single
-        demand) or ``no_demand``. Volume shares are undefined if a series has
-        negative net volume or the total is zero.
+        demand) or ``no_demand``. ``volume_share`` is NaN unless the total is
+        positive.
 
     Raises:
         InvalidInputError: If the panel violates the schema or lacks a row for
             some series and period, or ``weekmask`` is used with another
-            frequency than ``"D"`` or leaves no working days.
+            frequency than ``"D"``.
 
     Examples:
         >>> import pandas as pd
@@ -90,10 +90,6 @@ def classify_demand(
     if weekmask is not None and schema.freq != "D":
         raise InvalidInputError("weekmask applies to daily panels only")
 
-    if weekmask is not None:
-        values = values[_is_working_day(values[schema.time], weekmask, holidays)]
-        if values.empty:
-            raise InvalidInputError("no working days in the panel")
     active = values[target] > 0
     shipped = values[active].groupby(series, observed=True)
     result = values.groupby(series, observed=True)[target].sum().to_frame("volume")
@@ -105,12 +101,12 @@ def classify_demand(
         .transform("min")
     )
     counted = values[schema.time] >= first
+    if weekmask is not None:
+        counted &= (values[target] != 0) | _is_working_day(values[schema.time], weekmask, holidays)
     n_periods = counted.groupby([values[name] for name in series], observed=True).sum()
     result.insert(0, "n_periods", n_periods)
     total = result["volume"].sum()
-    result["volume_share"] = (
-        result["volume"] / total if total > 0 and result["volume"].min() >= 0 else np.nan
-    )
+    result["volume_share"] = result["volume"] / total if total > 0 else np.nan
     result["adi"] = result["n_periods"] / result["n_active"].where(result["n_active"] > 0)
     result["cv2"] = (shipped[target].std(ddof=0) / shipped[target].mean()) ** 2
 
@@ -178,7 +174,7 @@ def concentration(panel: pd.DataFrame, schema: PanelSchema, *, by: Sequence[str]
 
     Raises:
         InvalidInputError: If the panel violates the schema, ``by`` is empty or
-            not part of ``schema.series``, a group volume is negative or the total is not positive.
+            not part of ``schema.series``, or the total is not positive.
 
     Examples:
         >>> import pandas as pd
@@ -201,8 +197,6 @@ def concentration(panel: pd.DataFrame, schema: PanelSchema, *, by: Sequence[str]
     require_free_names(by, _RANK_COLUMNS)
     volume = panel_values(panel, schema).groupby(by, observed=True)[schema.target].sum()
     total = volume.sum()
-    if (volume < 0).any():
-        raise InvalidInputError("concentration requires nonnegative group volumes")
     if total <= 0:
         raise InvalidInputError("the total volume must be positive")
     result = volume.sort_values(ascending=False, kind="stable").to_frame("volume").reset_index()
@@ -224,7 +218,7 @@ def compare_groups(panel: pd.DataFrame, schema: PanelSchema, *, by: Sequence[str
         One row per group with ``volume``, ``share``, ``mean`` and ``cv``
         (coefficient of variation) of its total per period, and ``zero_share``,
         the part of all periods in which its total is zero. Absent rows count as
-        zero here. Shares are undefined for negative group volumes or a zero total.
+        zero here. ``share`` is NaN unless the total is positive.
 
     Raises:
         InvalidInputError: If the panel violates the schema or lacks a period, or
@@ -255,7 +249,7 @@ def compare_groups(panel: pd.DataFrame, schema: PanelSchema, *, by: Sequence[str
     result = pd.DataFrame(
         {
             "volume": volume,
-            "share": volume / volume.sum() if volume.sum() > 0 and volume.min() >= 0 else np.nan,
+            "share": volume / volume.sum() if volume.sum() > 0 else np.nan,
             "mean": mean,
             "cv": wide.std(axis=1, ddof=0) / mean.where(mean > 0),
             "zero_share": (wide == 0).mean(axis=1),

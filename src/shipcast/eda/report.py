@@ -17,9 +17,8 @@ from shipcast.quality._inputs import column_names
 
 _WORKBOOK, _SUMMARY, _CHARTS = "eda_tables.xlsx", "eda_summary.md", "charts"
 _MAX_COLUMN_WIDTH = 60
-_WIDTH_SAMPLE_ROWS, _WIDTH_SCALE, _WIDTH_PADDING = 200, 1.3, 2
 _EXCEL_MAX_DATA_ROWS = 1_048_576 - 1
-_EXCEL_INTEGER_LIMIT = 10**15
+_EXCEL_INTEGER_LIMIT = 10**15  # Excel keeps 15 digits only.
 # Control characters other than tab, line feed and carriage return.
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
@@ -33,9 +32,10 @@ def write_report(
 ) -> list[Path]:
     """Write an Excel workbook, one PNG per chart and a Markdown summary.
 
-    Charts use the full tables even if the workbook is truncated. Numbered
-    driver charts share the drivers sheet. Existing files with the same names
-    are replaced.
+    Each chart shows data from the workbook sheet of the same name, so that it can
+    be redrawn as an editable chart in a presentation. Charts per driver share one
+    sheet. A chart shows the whole table even if its sheet was cut. Existing files
+    with the same names are replaced.
 
     Requires matplotlib and openpyxl (``pip install "shipcast[report]"``).
 
@@ -116,8 +116,6 @@ def _write_workbook(result: EdaResult, path: Path, labels: dict, max_rows: int) 
         else:
             continue
         rows.append((name, label["title"], label["question"], status, note))
-    if overview["sheet"].casefold() in {name.casefold() for name in result.tables}:
-        raise InvalidInputError("the overview sheet name clashes with an analysis")
     sheets = {overview["sheet"]: pd.DataFrame(rows, columns=overview["columns"])}
     sheets |= {name: table.head(max_rows) for name, table in result.tables.items()}
 
@@ -130,24 +128,19 @@ def _write_workbook(result: EdaResult, path: Path, labels: dict, max_rows: int) 
                     # Codes like "=A1" and "#N/A" must stay literal text.
                     if cell.data_type in {"f", "e"}:
                         cell.data_type = "s"
-            for cells in sheet.iter_cols(
-                min_row=1, max_row=min(len(table) + 1, _WIDTH_SAMPLE_ROWS)
-            ):
+            for cells in sheet.iter_cols(min_row=1, max_row=min(len(table) + 1, 200)):
                 width = max(len(str(cell.value)) for cell in cells if cell.value is not None)
                 letter = cells[0].column_letter
-                sheet.column_dimensions[letter].width = min(
-                    width * _WIDTH_SCALE + _WIDTH_PADDING, _MAX_COLUMN_WIDTH
-                )
+                sheet.column_dimensions[letter].width = min(width * 1.3 + 2, _MAX_COLUMN_WIDTH)
 
 
 def _for_excel(table: pd.DataFrame) -> pd.DataFrame:
-    """Keep local times and sanitize both column names and values."""
-    # pandas 2 can keep the original time zone when mapping a Categorical.
+    """Convert column names and values that Excel cannot store."""
     return table.astype(object).map(_excel_value).rename(columns=_excel_value)
 
 
 def _excel_value(value: Any) -> Any:
-    """Preserve codes Excel would round and remove unsupported XML characters."""
+    """Drop time zones, keep long numbers as text and replace control characters."""
     if isinstance(value, str):
         return _CONTROL.sub("\ufffd", value)
     if isinstance(value, datetime) and value.tzinfo is not None:

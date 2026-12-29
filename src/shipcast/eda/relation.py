@@ -10,8 +10,6 @@ from shipcast.exceptions import InsufficientHistoryError, InvalidInputError
 from shipcast.quality._inputs import column_names
 from shipcast.schema import PanelSchema
 
-_MIN_PAIRS = 3
-
 _ERROR_COLUMNS = (
     "wape", "volume_error", "timing_error", "bias", "n_compared", "n_without_plan",
 )  # fmt: skip
@@ -39,10 +37,9 @@ def lagged_correlation(
     Returns:
         One row per lag with ``correlation``, ``limit``, ``exceeds_limit`` and
         ``n_pairs``. At a positive lag the driver comes **before** the target.
-        At lag k, pair target[t] with driver[t-k]. The limit is an approximate
-        pointwise 95% white-noise reference using the remaining pair count.
-        Differencing can induce serial dependence. The reference does not
-        account for this, small samples or searching multiple lags.
+        The limit covers pure noise in about 95% of cases per lag. It is too narrow
+        if neighboring periods depend on each other, which differencing can cause,
+        and with many lags some exceed it by chance.
 
     Raises:
         InsufficientHistoryError: If a lag leaves fewer than 3 pairs.
@@ -73,7 +70,7 @@ def lagged_correlation(
     target, other = total_series(panel, schema), total_series(panel, schema, driver)
     if difference:
         target, other = target.diff().iloc[1:], other.diff().iloc[1:]
-    if len(target) - max_lag < _MIN_PAIRS:
+    if len(target) - max_lag < 3:
         raise InsufficientHistoryError(f"too few periods for max_lag={max_lag}")
 
     rows = []
@@ -91,10 +88,11 @@ def lagged_correlation(
 def plan_error(
     panel: pd.DataFrame, schema: PanelSchema, *, plan: str, by: Sequence[str] = ()
 ) -> pd.DataFrame:
-    """Split absolute plan error into monthly net error and within-month cancellation.
+    """Split the error of a plan into wrong monthly volume and wrong timing.
 
-    Only errors of opposite sign in the same series and month can offset each
-    other. Timing differences can cause this, as can unrelated forecast errors.
+    If the monthly volume is right but the days are wrong, look at the distribution
+    over days first. If the volume is wrong, look at the plan itself. Timing is what
+    cancels out within a month, so unrelated errors of opposite sign count as well.
 
     Args:
         panel: One row per series and period, more detailed than a month for the
@@ -145,10 +143,6 @@ def plan_error(
     if not set(by) <= {*schema.series, "month"}:
         raise InvalidInputError(f"by must name series columns or 'month', got {by}")
     require_free_names(by, _ERROR_COLUMNS)
-    require_free_names(
-        [*schema.keys, schema.target, plan],
-        ["_month", "_all", "_error", "_abs_error", "_abs_actual"],
-    )
     values = panel_values(panel, schema, (plan,))
     times = pd.DatetimeIndex(values[schema.time]).tz_localize(None)
     # Avoid the name "month", which may be a column of the panel.

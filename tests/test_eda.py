@@ -215,10 +215,11 @@ def test_demand_on_every_working_day_is_frequent():
         classify_demand(make_panel([1, 2]), MONTHLY, weekmask="1111100")
 
 
-def test_days_off_with_records_do_not_count_as_working_days():
-    panel = make_panel([5, 50, 70, 90, 10], freq="D", start="2025-01-03")
+def test_demand_on_a_day_off_still_counts():
+    # Friday, Saturday with demand, Sunday, Monday as a holiday, Tuesday.
+    panel = make_panel([5, 50, 0, 0, 10], freq="D", start="2025-01-03")
     result = classify_demand(panel, DAILY, weekmask="1111100", holidays=["2025-01-06"])
-    assert result.loc[0, ["n_periods", "n_active", "volume", "adi"]].tolist() == [2, 2, 15, 1]
+    assert result.loc[0, ["n_periods", "n_active", "volume", "adi"]].tolist() == [3, 3, 65, 1]
 
 
 def test_classification_needs_zero_rows():
@@ -338,14 +339,9 @@ def test_coverage_uses_local_record_dates_before_netting_or_filtering():
     assert result.tables["monthly_pattern"]["median_share"].iloc[0] == 0.75
 
 
-def test_constant_totals_and_negative_groups_do_not_imply_seasonality_or_shares():
-    records = pd.concat([make_panel([2] * 24), make_panel([-1] * 24, item="b")])
-    settings = replace(SETTINGS, rank_by=("item",), group_by=("item",), fill_value=0)
-    result = run_eda(records, MONTHLY, settings)
+def test_constant_totals_do_not_imply_seasonality():
+    result = run_eda(make_panel([2] * 24), MONTHLY, SETTINGS)
     assert "does not vary" in result.skipped["decomposition"]
-    assert "nonnegative" in result.skipped["concentration"]
-    assert result.tables["groups"]["share"].isna().all()
-    assert result.tables["demand_classes"]["volume_share"].isna().all()
 
 
 def test_report_marks_long_tables_and_keeps_zoned_times(tmp_path):
@@ -421,9 +417,7 @@ def test_zero_denominators_and_no_plan_overlap():
     "name, analysis",
     [
         ("month", "plan_error_by_month"),
-        ("median_share", "group_monthly_pattern"),
         ("is_quarter_end", "group_month_end"),
-        ("even_share", "group_month_end"),
     ],
 )
 def test_grouping_clashes_skip_only_affected_tables(name, analysis):

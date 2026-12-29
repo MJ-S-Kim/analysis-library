@@ -34,8 +34,7 @@ def make_records(cfg: dict, schema: PanelSchema, settings: EdaSettings) -> pd.Da
         )
         - 1
     )
-    phase = days.day_of_year / cfg["season_days"]
-    season = 1 + cfg["season_amplitude"] * np.sin(2 * np.pi * phase)
+    season = 1 + cfg["season_amplitude"] * np.sin(2 * np.pi * days.day_of_year / 365)
     level = np.where(days >= pd.Timestamp(cfg["level_shift_on"]), 1 + cfg["level_shift"], 1)
 
     parts = []
