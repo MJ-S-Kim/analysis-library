@@ -464,6 +464,15 @@ def test_example_checks_find_what_the_config_plants(monkeypatch):
     duplicates = summarize_duplicates(dirty, key, target=schema.target)
     assert duplicates.loc["Q102", "n_affected"] == planted["n_repeated"]
 
+    versions = cfg["quality"]["versions"]
+    plans = example.make_plans(clean, schema, versions)
+    assert plans[versions["period"]].min() == clean[schema.time].min().replace(day=1)
+
+    # With this many misspellings the original sample included a row copied at the end.
+    more = dict(planted, n_misspelled=88)
+    dirty = example.plant_problems(clean, more, schema)
+    assert check_columns(dirty).loc["Q205", "n_affected"] == more["n_misspelled"]
+
 
 @pytest.mark.parametrize("name", ["quality_synthetic", "panel_synthetic"])
 def test_examples_run(name, monkeypatch, capsys):

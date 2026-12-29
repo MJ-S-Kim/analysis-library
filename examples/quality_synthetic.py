@@ -58,21 +58,26 @@ def plant_problems(records: pd.DataFrame, cfg: dict, schema: PanelSchema) -> pd.
     """Return a copy with repeated rows, returns, wrong dates, units and spellings."""
     dirty = records.copy()
     sizes = [cfg["n_negative"], cfg["n_wrong_year"], cfg["n_wrong_unit"], cfg["n_misspelled"]]
-    # Choose separate rows, so that the number of findings can be compared with the settings.
-    rows = np.random.default_rng(cfg["seed"]).choice(len(dirty), sum(sizes), replace=False)
+    # Reserve the rows copied below so they cannot double another planted problem.
+    n_repeated = cfg["n_repeated"]
+    rows = np.random.default_rng(cfg["seed"]).choice(
+        len(dirty) - n_repeated, sum(sizes), replace=False
+    )
     negative, wrong_year, wrong_unit, misspelled = np.split(rows, np.cumsum(sizes)[:-1])
     dirty.loc[negative, schema.target] *= -1
     dirty.loc[wrong_year, schema.time] += pd.DateOffset(years=cfg["wrong_years_ahead"])
     dirty.loc[wrong_unit, schema.target] *= cfg["wrong_unit_factor"]
     product = schema.series[0]
     dirty.loc[misspelled, product] = dirty.loc[misspelled, product].str.lower()
-    return pd.concat([dirty, dirty.tail(cfg["n_repeated"])], ignore_index=True)
+    return pd.concat([dirty, dirty.tail(n_repeated)], ignore_index=True)
 
 
 def make_plans(records: pd.DataFrame, schema: PanelSchema, cfg: dict) -> pd.DataFrame:
     """Create plans of which only the final version was kept, published too late."""
     product = schema.series[0]
-    months = pd.date_range(records[schema.time].min(), records[schema.time].max(), freq="MS")
+    month = pd.offsets.MonthBegin()
+    first = month.rollback(records[schema.time].min())
+    months = pd.date_range(first, records[schema.time].max(), freq=month)
     plans = pd.MultiIndex.from_product(
         [records[product].unique(), months], names=cfg["keys"]
     ).to_frame(index=False)
