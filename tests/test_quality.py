@@ -64,6 +64,39 @@ def test_records_with_several_problems_are_counted_once():
         np.testing.assert_allclose(summary["target_share"], [0.2, 0, 0.6, 0])
 
 
+def test_copies_are_counted_before_conflicts_and_similarity():
+    records = pd.DataFrame(
+        {
+            "id": pd.Categorical(["A", "A", "A", "B", "B", "C"]),
+            "y": [1, 1, -2, 1, 1, 1],
+        }
+    )
+    summary = summarize_duplicates(records, "id", target="y")
+    assert summary["n_records"].tolist() == [0, 2, 2, 1]
+    np.testing.assert_allclose(summary["target_share"], np.array([0, 2, 3, 1]) / 7)
+
+
+@pytest.mark.parametrize("dtype", ["Float64", "double[pyarrow]"])
+def test_nan_and_na_match_in_keys_and_targets(dtype):
+    if "pyarrow" in dtype:
+        pytest.importorskip("pyarrow")
+    values = pd.Series([0, None, 1, 1], dtype=dtype)
+    records = pd.DataFrame({"id": [1, 1, 2, 3], "y": values / values})
+    with pytest.raises(InvalidInputError, match="null in 2 of 4"):
+        validate_record_key(records, ["id", "y"])
+    summary = summarize_duplicates(records, "id", target="y")
+    assert summary["n_records"].tolist() == [0, 1, 0, 1]
+    np.testing.assert_allclose(summary["target_share"], [0, 0, 0, 0.5])
+
+
+def test_single_comparison_column_treats_all_null_markers_as_equal():
+    records = pd.DataFrame(
+        {"id": [1, 2, 3], "item": pd.Series([None, np.nan, pd.NA], dtype=object), "y": [1, 2, -3]}
+    )
+    summary = summarize_duplicates(records, "id", target="y", similar_on="item")
+    assert summary.loc["Q104", ["n_records", "target_share"]].tolist() == [2, 5 / 6]
+
+
 @pytest.mark.parametrize(
     "values",
     [
@@ -101,13 +134,23 @@ def test_share_of_the_smallest_integer_is_positive():
 
 def test_rejects_records_that_cannot_be_compared():
     records = make_records(4)
+    tagged = records.assign(tags=[["a"]] * 4)
     with pytest.raises(InvalidInputError, match="cannot be compared"):
-        summarize_duplicates(records.assign(tags=[["a"]] * 4), KEY, target="y")
+        summarize_duplicates(tagged, KEY, target="y")
+    for key in (["tags"], ["tags", "line"]):
+        with pytest.raises(InvalidInputError, match="cannot be compared"):
+            validate_record_key(tagged, key)
     repeated = pd.concat([records, records[["line"]]], axis=1)
     with pytest.raises(InvalidInputError, match="repeated column names"):
         summarize_duplicates(repeated, KEY, target="y")
     with pytest.raises(InvalidInputError, match="repeated column names"):
         validate_record_key(repeated, KEY)
+
+
+@pytest.mark.parametrize("values", [[True, False], [np.inf, 1]])
+def test_rejects_targets_that_cannot_measure_volume(values):
+    with pytest.raises(InvalidInputError):
+        summarize_duplicates(pd.DataFrame({"id": [1, 2], "y": values}), "id", target="y")
 
 
 def test_row_number_as_key_passes_but_duplicates_stay_visible():

@@ -42,9 +42,9 @@ def extract(config: dict) -> None:
     #   misses those that span two. Several legitimate events can share the same series
     #   and date, so only a key from the source can tell them from duplicates.
     # - Required for every source: collect its key columns from all parts and call
-    #   shipcast.quality.validate_record_key(). If it fails, stop. Read only the records
-    #   with a null or shared key again, and report the counts from summarize_duplicates().
-    #   The user decides which records to remove.
+    #   shipcast.quality.validate_record_key(). Let the error stop extraction. For null
+    #   or shared keys, follow section 4 of LOADER_GUIDE.md to report Q101-Q103 counts
+    #   separately. The user decides which records to remove.
     # - Never number the rows to obtain a key. It always passes and hides duplicates.
 
     # Step 3. Join other tables, if there are any.
@@ -55,8 +55,8 @@ def extract(config: dict) -> None:
     # - Keep versioned plans in their own table with their publication times. Joining
     #   every revision to a shipment repeats its quantity, and without the publication
     #   time a later revision leaks future information into the forecast.
-    # - Call validate_record_key() on the result with config["records"]["key"]. It fails
-    #   if a join repeated a record.
+    # - Stop if a join multiplies source rows. Check the result with validate_record_key()
+    #   using config["records"]["key"] before saving.
     # - Compare row counts and target totals before and after each join. Preserve
     #   unmatched rows and report their count and share of the volume.
 
@@ -87,8 +87,8 @@ def load(config: dict) -> pd.DataFrame:
     #   its date format. The saved format may differ from the original source.
 
     # Step 2. Return the table as it was saved.
-    # - Do not aggregate by week or month. build_panel does it from schema.freq, and a
-    #   table already summed by month cannot be turned back into weeks.
+    # - Combine all parts without aggregating, even by day. check_loader.py needs the
+    #   original rows and key to check for duplicates before build_panel sums them.
     # - Report check_loader.py errors to the user. Dropping rows or filling gaps
     #   to pass the check can change the totals or hide missing data.
     raise NotImplementedError("Implement load() by following LOADER_GUIDE.md")

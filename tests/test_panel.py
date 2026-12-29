@@ -240,22 +240,23 @@ def test_copied_template_runs_once_it_is_filled_in(tmp_path):
         "return pd.read_csv(CONFIG.parent / config['paths']['extracted'], parse_dates=['date'])",
     )
     (site / "loader.py").write_text(loader, encoding="utf-8")
-    # Reuse the filled copy to confirm that a repeated key stops the check.
-    repeated = tmp_path / "repeated"
-    shutil.copytree(site, repeated)
-    broken = loader.replace("'document': [1, 2]", "'document': [1, 1]")
-    (repeated / "loader.py").write_text(broken, encoding="utf-8")
-    subprocess.run([sys.executable, "loader.py"], cwd=repeated, check=True)
-    rejected = subprocess.run(
-        [sys.executable, "check_loader.py"], cwd=repeated, capture_output=True, text=True
-    )
-    assert rejected.returncode != 0
-    assert "is shared by 2 of 2 records" in rejected.stderr
-    assert "Q103" in rejected.stdout
-
     for script in ("loader.py", "check_loader.py"):
         result = subprocess.run([sys.executable, script], cwd=site, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
     assert "panel rows       : 3" in result.stdout
     assert "loaded total     : 3" in result.stdout
     assert "panel total      : 4" in result.stdout
+
+    # The checker must catch a duplicate introduced after extraction.
+    settings = tomllib.loads(config)
+    saved = site / settings["paths"]["extracted"]
+    records = pd.read_csv(saved)
+    key = settings["records"]["key"][0]
+    records.loc[1, key] = records.loc[0, key]
+    records.to_csv(saved, index=False)
+    rejected = subprocess.run(
+        [sys.executable, "check_loader.py"], cwd=site, capture_output=True, text=True
+    )
+    assert rejected.returncode != 0
+    assert "is shared by 2 of 2 records" in rejected.stderr
+    assert "Q103" in rejected.stdout
