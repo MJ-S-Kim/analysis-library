@@ -256,6 +256,19 @@ def test_copied_template_runs_once_it_is_filled_in(tmp_path):
     absent = next(line for line in quality.stdout.splitlines() if line.startswith("Q401"))
     assert "fail" in absent
 
+    # Fill in the settings of the exploratory analysis, which are commented out.
+    config = (site / "config.toml").read_text(encoding="utf-8")
+    for name, value in {
+        "season_length": "7", "max_lag": "2", "shift_window": "2", "month_end_days": "5",
+    }.items():  # fmt: skip
+        config = config.replace(f"# {name} = 0\n", f"{name} = {value}\n")
+    config = config.replace("# shift_min_change = 0.0", "shift_min_change = 0.2")
+    (site / "config.toml").write_text(config, encoding="utf-8")
+    eda = subprocess.run([sys.executable, "run_eda.py"], cwd=site, capture_output=True, text=True)
+    assert eda.returncode == 0, eda.stderr
+    assert (site / "eda_output" / "eda_tables.xlsx").exists()
+    assert "skipped       : decomposition" in eda.stdout
+
     # The checker must catch a duplicate introduced after extraction.
     settings = tomllib.loads(config)
     saved = site / settings["paths"]["extracted"]

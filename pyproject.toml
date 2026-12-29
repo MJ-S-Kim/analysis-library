@@ -20,13 +20,18 @@ stats = ["statsmodels>=0.14.2,<1"]
 prophet = ["prophet>=1.1.5,<2"]
 # Used only by site-specific loaders to store extracted data.
 parquet = ["pyarrow>=15,<28"]
+# Charts and Excel output of shipcast.eda.
+report = ["matplotlib>=3.8,<4", "openpyxl>=3.1,<4"]
 models = ["shipcast[ml,stats,prophet]"]
 test = ["pytest>=8,<10", "pytest-cov>=5,<8", "scikit-learn>=1.4,<2"]
 docs = ["sphinx>=8,<10", "sphinx-rtd-theme>=3,<4"]
-dev = ["shipcast[test,docs]", "ruff>=0.6,<1", "black>=24"]
+dev = ["shipcast[test,docs,stats,report]", "ruff>=0.6,<1", "black>=24"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"shipcast.eda" = ["labels.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src"]

@@ -3,6 +3,7 @@
 여러 품목·고객군의 수요나 출하량을 예측할 때, **미래 정보가 새지 않게** 모델을 비교하는 파이썬 패키지입니다.
 
 - 데이터 품질 점검: 고유 키, 결측과 표기, 날짜와 수량, 표 연결, 계획 버전, 패널
+- 탐색 분석: 추세·계절성, 월말 집중, 희소성, 쏠림, 계획 오차를 엑셀·그래프·요약 md로 출력
 - 거래 기록을 일·주·월 단위 패널로 집계
 - 예측 시점을 한 칸씩 옮기며 반복 평가하는 rolling-origin backtest
 - 계획 데이터는 예측 시점에 알려져 있던 버전만 사용
@@ -12,6 +13,7 @@
 Python 3.11 이상이 필요합니다.
 ```
 pip install .             # 핵심 기능 (pandas, numpy)
+pip install ".[stats,report]"  # 탐색 분석의 시계열 분해, 그래프, 엑셀 출력
 pip install ".[models]"   # scikit-learn, xgboost, statsmodels, prophet 포함
 pip install -e ".[dev]"   # 개발용
 ```
@@ -36,6 +38,7 @@ print(score(predictions, by=["lead"]))
 |---|---|---|---|
 | `quality` | 데이터 품질 점검 | [`quality_synthetic.py`](examples/quality_synthetic.py) | [README](src/shipcast/quality/README.md) |
 | `panel` | 일·주·월 집계 | [`panel_synthetic.py`](examples/panel_synthetic.py) | [README](src/shipcast/panel/README.md) |
+| `eda` | 탐색 분석과 보고서 출력 | [`eda_synthetic.py`](examples/eda_synthetic.py) | [README](src/shipcast/eda/README.md) |
 | `backtest` | 모델 비교 | [`backtest_synthetic.py`](examples/backtest_synthetic.py) | [README](src/shipcast/backtest/README.md) |
 
  저장소의 데이터는 모두 가상(synthetic)입니다.

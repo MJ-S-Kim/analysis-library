@@ -1,0 +1,45 @@
+# Settings of the EDA example. For a real project, copy this file and keep it outside
+# the repository.
+[schema]
+time = "shipped_on"
+target = "shipped"
+series = ["site", "customer"]
+freq = "W-MON"
+
+[eda]
+# These depend on schema.freq: 52 weeks per year here, 12 for monthly data.
+season_length = 52
+max_lag = 12
+# A full season, so that seasonality is not mistaken for a level shift.
+shift_window = 52
+shift_min_change = 0.15
+month_end_days = 5
+group_by = ["site"]
+rank_by = ["customer"]
+demand_freqs = ["D", "W-MON", "MS"]
+holidays = ["2024-01-01", "2025-01-01", "2026-01-01"]
+fill_value = 0
+
+[companions]
+plan = "planned"
+drivers = ["produced"]
+
+[output]
+folder = "data/eda_synthetic"
+
+[synthetic]
+seed = 7
+start = "2023-10-02"
+end = "2026-09-27"
+n_customers = 30
+# Customer sizes fall off quickly, so that a few customers hold most of the volume.
+size_decay = 0.8
+mean_quantity = 400
+season_amplitude = 0.25
+level_shift_on = "2025-04-07"
+level_shift = 0.4
+# How strongly shipments concentrate at the end of the month at each site.
+sites = { X = 3.0, Y = 1.0, Z = 0.0 }
+plan_volume_error = 0.1
+production_lead_weeks = 2
+production_noise = 0.1

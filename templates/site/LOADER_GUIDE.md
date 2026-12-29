@@ -19,6 +19,7 @@
 | `loader.py` | `CONFIG`와 맨 아래 실행 코드는 유지하고 두 함수의 `raise NotImplementedError(...)`를 구현 코드로 교체 |
 | `check_loader.py` | 고치지 않고 실행만 함. 형식과 고유 키 검사 |
 | `check_quality.py` | 고치지 않고 실행만 함. 데이터 품질 점검 |
+| `run_eda.py` | 탐색 분석 실행. 계획이나 선행 변수가 있으면 `load_companions`를 구현 |
 
 `config.toml`은 UTF-8(BOM 없이)로 저장합니다. Windows 경로는 `/`로 구분하거나 작은따옴표로 감쌉니다. `[paths]`의 `extracted`는 복사한 폴더 기준 상대 경로입니다. 두 함수 모두 `CONFIG.parent / config["paths"]["extracted"]`를 사용합니다.
 
@@ -49,6 +50,7 @@
 6. **기록이 없는 기간의 뜻 확인**: 전체 기록의 첫 기간부터 마지막 기간까지 모든 계열에 같은 범위를 적용합니다. 신규 계열이 생기기 전이나 단종 후까지 포함해, 기록이 없는 기간을 모두 수요 0으로 봐도 되는지 사용자에게 묻습니다. 확인된 경우에만 `config.toml`의 `fill_value = 0` 주석을 풉니다.
 7. **검사**: `../shipcast/.venv/Scripts/python.exe check_loader.py`를 실행합니다. `freq`나 `fill_value`만 바꿨다면 추출을 반복할 필요 없이 이 단계부터 실행합니다.
 8. **품질 점검**: `config.toml`의 `[quality.*]`를 채우고 `../shipcast/.venv/Scripts/python.exe check_quality.py`를 실행합니다. `ok`가 아닌 항목을 번호, 컬럼, 건수로 사용자에게 보고합니다. `skipped`는 통과가 아니라 **확인하지 못했다**는 뜻이므로 이유와 함께 보고합니다. 번호의 뜻은 `shipcast/src/shipcast/quality/README.md`에 있습니다.
+9. **탐색 분석**: `config.toml`의 `[eda]`를 사용자와 정하고 `../shipcast/.venv/Scripts/python.exe -m pip install -e "../shipcast[stats,report]"`로 필요한 패키지를 설치한 뒤 `../shipcast/.venv/Scripts/python.exe run_eda.py`를 실행합니다. `eda_output`에 엑셀, 그래프, 요약 md가 생깁니다. 건너뛴 분석이 있으면 이유와 함께 보고합니다.
 
 ### 고유 키 정하기
 고유 키가 없으면 다음 단계로 넘어가지 않습니다. 같은 날짜, 품목, 수량의 행이 두 번 나왔을 때 두 번 일어난 거래인지 두 번 기록된 것인지는 키로만 구분할 수 있습니다.

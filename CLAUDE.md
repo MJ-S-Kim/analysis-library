@@ -40,7 +40,7 @@
 
 ## 구조
 ```
-src/shipcast/        패키지 (backtest/ = 모범 모듈, panel/ = 기록 → 패널 집계, quality/ = 품질 점검)
+src/shipcast/        패키지 (backtest/ = 모범 모듈, panel/ = 기록 → 패널 집계, quality/ = 품질 점검, eda/ = 탐색 분석)
 templates/site/      로더 양식 (저장소 밖으로 복사해서 채움)
 tests/               pytest
 examples/            가상 데이터 사용 예
@@ -99,7 +99,7 @@ config/              예제 설정 (실제 설정은 저장소 밖)
 
 ## 다음 개발 순서 (제안, 착수 전 사용자와 확인)
 1. 회사 전용 로더: `templates/site/`를 저장소 밖으로 복사하고 `LOADER_GUIDE.md`를 따른다
-2. 탐색 분석(`eda`) 모듈
+2. 품질 점검(`check_quality.py`)과 탐색 분석(`run_eda.py`) 실행
 3. 기준선 backtest: naive, seasonal naive, 현행 계획
 4. 통계 모델(statsmodels·Prophet) → 피처 + XGBoost 순으로 `Forecaster` 추가
 5. 오차 분석: 고객군별, lead별, 월말 집중 구간

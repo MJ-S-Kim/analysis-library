@@ -56,6 +56,29 @@ freq = "D"
 # min_periods = 0
 # inactive_periods = 0
 
+[eda]
+# Required by run_eda.py. Lengths are numbers of periods at schema.freq, so change them
+# together with freq: a yearly season is 12 for "MS", 52 for "W-MON" and 365 for "D".
+# season_length = 0
+# max_lag = 0
+# Periods compared before and after a possible level shift. Use a full season.
+# shift_window = 0
+# Smallest change to report, such as 0.2 for 20%.
+# shift_min_change = 0.0
+# Business days that count as the end of the month.
+# month_end_days = 0
+# Series columns to compare, such as a warehouse, and to rank, such as a customer.
+# group_by = ["TODO"]
+# rank_by = ["TODO"]
+# Public holidays. Without them, month-end business days are counted wrongly. Sites in
+# different countries need separate runs.
+# holidays = [2026-01-01]
+
+[output]
+# Folder for the workbook, charts and summary, relative to the copied folder. The files
+# contain real figures.
+folder = "eda_output"
+
 [panel]
 # Uncomment only after the user confirms that a period without records means no demand.
 # If the data is merely missing, the zeros teach a drop in demand that never happened.

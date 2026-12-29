@@ -8,5 +8,6 @@ Preparation and leakage-aware evaluation of panel demand forecasts.
 
    quality
    panel
+   eda
    backtest
    exceptions
