@@ -17,7 +17,6 @@ _SURFACE, _TEXT, _MUTED, _GRID = "#ffffff", "#191919", "#666666", "#e4e4e4"
 _WIDTH, _HEIGHT, _DPI = 9.0, 4.2, 200
 _MAX_PANELS = 8
 _SHARE_TOP = 1.03
-_SINGLE_DAY_MARKER = "o"
 _NOISE_LABEL = "white noise (approx. 95%)"
 
 
@@ -217,16 +216,10 @@ def _draw_pattern(axes: Axes, pattern: pd.DataFrame) -> None:
         label="middle half of months",
     )
     axes.plot(
-        pattern["days_left"],
-        pattern["cumulative_median"],
-        color=_MAIN,
-        linewidth=2,
-        label="median",
-        marker=_SINGLE_DAY_MARKER if len(pattern) == 1 else None,
+        pattern["days_left"], pattern["cumulative_median"], color=_MAIN, linewidth=2, label="median"
     )
     # Time runs to the right, towards the last business day.
-    if len(pattern) > 1:
-        axes.set_xlim(pattern["days_left"].max(), 0)
+    axes.set_xlim(pattern["days_left"].max(), 0)
     # Returns can put cumulative net volume outside the usual percentage range.
     axes.set_ylim(
         min(0, pattern["cumulative_q25"].min()), max(_SHARE_TOP, pattern["cumulative_q75"].max())

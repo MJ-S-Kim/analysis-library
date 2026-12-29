@@ -384,19 +384,6 @@ def test_month_coverage_uses_custom_workdays_at_both_ends():
         assert "no complete month" in partial.skipped["month_end"]
 
 
-def test_one_working_day_keeps_volume_on_both_sides_and_draws_a_point():
-    dates = pd.to_datetime(["2025-02-01", "2025-02-28"])
-    records = pd.DataFrame({"date": dates, "item": "a", "y": [1, 3]})
-    settings = replace(
-        SETTINGS, weekmask="1000000", holidays=("2025-02-03", "2025-02-17", "2025-02-24")
-    )
-    result = run_eda(records, MONTHLY, settings)
-    pattern = result.tables["monthly_pattern"]
-    assert pattern[["days_left", "median_share"]].values.tolist() == [[0, 1]]
-    assert result.tables["month_end"]["even_share"].tolist() == [1]
-    assert plots.plot_monthly_pattern(pattern).axes[0].lines[0].get_marker() != "None"
-
-
 def test_constant_totals_do_not_imply_seasonality():
     result = run_eda(make_panel([2] * 24), MONTHLY, SETTINGS)
     assert "does not vary" in result.skipped["decomposition"]

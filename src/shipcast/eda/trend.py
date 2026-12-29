@@ -154,10 +154,14 @@ def seasonal_strength_limit(
 ) -> float:
     """Return the 95th percentile of seasonal strength after shuffling.
 
-    Refit STL on permutations of the detrended series. Shuffling disrupts
-    serial dependence as well as seasonal order. A nonseasonal series can
-    exceed this reference more than 5% of the time. With few cycles, a real
-    pattern may stay below it.
+    Three years of pure noise easily give a strength of 0.4. The series without
+    its trend is therefore shuffled, which removes any seasonality, and decomposed
+    again many times.
+
+    The limit is a reference, not a significance test. Shuffling also removes the
+    dependence between neighboring periods, so a series without seasonality can
+    exceed it in more than 5% of cases. With few seasons, a weak but real pattern
+    may stay below it.
 
     Requires statsmodels (``pip install "shipcast[stats]"``).
 
@@ -234,10 +238,10 @@ def find_level_shifts(
     """Find periods at which the typical total differs before and after.
 
     The median of the ``window`` periods from each point on is compared with the
-    median of the ``window`` periods before it. A split needs a full window on
-    both sides and must reduce the sum of absolute deviations. Steady growth
-    can also trigger this rule. The selected date can differ from the actual
-    onset of a change.
+    median of the ``window`` periods before it. This is a rule to find points
+    worth checking, not a test. Steady growth can also trigger it, the selected
+    period can differ from the actual onset, and a change without a full window on
+    both sides cannot be judged.
 
     Args:
         panel: One row per series and period.
