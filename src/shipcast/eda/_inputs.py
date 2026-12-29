@@ -7,8 +7,11 @@ import numpy as np
 import pandas as pd
 
 from shipcast.exceptions import InvalidInputError
-from shipcast.quality._inputs import as_float, require_datetime, require_table
+from shipcast.quality._inputs import as_float, column_names, require_datetime, require_table
 from shipcast.schema import PanelSchema
+
+DEFAULT_WEEKMASK = "1111100"
+CORRELATION_Z = 1.96
 
 
 def panel_values(
@@ -18,6 +21,7 @@ def panel_values(
     keys, values = list(schema.keys), [schema.target, *columns]
     if not schema.series:
         raise InvalidInputError("schema.series must name at least one column")
+    require_free_names(keys, values)
     require_table(panel, [*keys, *values], "panel")
     require_datetime(panel, schema.time)
     result = panel[keys].reset_index(drop=True)
@@ -27,8 +31,10 @@ def panel_values(
         raise InvalidInputError("panel has more than one row per series and period")
     for name in values:
         result[name] = as_float(panel, name)
-    if not np.isfinite(result[schema.target]).all():
-        raise InvalidInputError(f"{schema.target!r} contains null or infinite values")
+        if np.isinf(result[name]).any():
+            raise InvalidInputError(f"{name!r} contains infinite values")
+    if result[schema.target].isna().any():
+        raise InvalidInputError(f"{schema.target!r} contains null values")
     return result
 
 
@@ -56,7 +62,7 @@ def total_series(panel: pd.DataFrame, schema: PanelSchema, column: str | None = 
 
 def require_columns(table: pd.DataFrame, by: Sequence[str]) -> list[str]:
     """Return grouping columns as a list after checking that they exist."""
-    by = [by] if isinstance(by, str) else list(by)
+    by = column_names(by)
     missing = sorted(set(by) - set(table.columns))
     if missing:
         raise InvalidInputError(f"missing grouping columns: {missing}")
@@ -67,9 +73,13 @@ def require_free_names(by: Sequence[str], results: Sequence[str]) -> None:
     """Reject grouping columns that a result column would overwrite or duplicate."""
     clash = sorted(set(by) & set(results))
     if clash:
-        raise InvalidInputError(f"rename grouping columns that clash with results: {clash}")
+        raise InvalidInputError(f"rename columns that clash with results: {clash}")
 
 
-def as_days(holidays: Sequence[date | str]) -> np.ndarray:
-    """Convert holidays to the day type required by numpy."""
-    return np.array([np.datetime64(day, "D") for day in holidays], dtype="datetime64[D]")
+def business_calendar(weekmask: str, holidays: Sequence[date | str]) -> np.busdaycalendar:
+    """Use local dates for holidays just as for the records."""
+    try:
+        days = [pd.Timestamp(day).date() for day in holidays]
+        return np.busdaycalendar(weekmask=weekmask, holidays=np.array(days, dtype="datetime64[D]"))
+    except (TypeError, ValueError) as error:
+        raise InvalidInputError(f"invalid weekmask or holidays: {error}") from error

@@ -123,6 +123,15 @@ def test_level_shifts_are_located_and_single_surges_ignored():
     assert np.sign(shifts["change"]).tolist() == [1, -1]
 
 
+def test_level_shift_needs_a_better_fit_and_allows_a_zero_baseline():
+    # Both windows admit 10 as a median, despite different midpoint medians.
+    spike = make_panel([10, 10, 10, 100])
+    assert find_level_shifts(spike, MONTHLY, window=2, min_change=0.1).empty
+    step = make_panel([0, 0, -10, -10])
+    shift = find_level_shifts(step, MONTHLY, window=2, min_change=0.1)
+    assert shift["change"].tolist() == [-np.inf]
+
+
 def test_too_little_history_is_reported():
     panel = make_panel([1, 2, 3])
     with pytest.raises(InsufficientHistoryError):
@@ -206,6 +215,12 @@ def test_demand_on_every_working_day_is_frequent():
         classify_demand(make_panel([1, 2]), MONTHLY, weekmask="1111100")
 
 
+def test_days_off_with_records_do_not_count_as_working_days():
+    panel = make_panel([5, 50, 70, 90, 10], freq="D", start="2025-01-03")
+    result = classify_demand(panel, DAILY, weekmask="1111100", holidays=["2025-01-06"])
+    assert result.loc[0, ["n_periods", "n_active", "volume", "adi"]].tolist() == [2, 2, 15, 1]
+
+
 def test_classification_needs_zero_rows():
     panel = pd.concat([make_panel([1, 2, 3]), make_panel([1, 2], item="b")])
     with pytest.raises(InvalidInputError, match="fill_value=0"):
@@ -240,6 +255,16 @@ def test_leading_driver_is_found_at_its_lag():
     assert result.loc[result["correlation"].idxmax(), "lag"] == 3
 
 
+def test_lag_pairs_and_limits_after_differencing():
+    panel = make_panel([4, 2, 5, 1, 6, 0]).assign(driver=[2, 5, 1, 6, 0, 10])
+    table = lagged_correlation(panel, MONTHLY, driver="driver", max_lag=2)
+    assert table["n_pairs"].tolist() == [3, 4, 5, 4, 3]
+    np.testing.assert_allclose(table["limit"], 1.96 / np.sqrt(table["n_pairs"]))
+    assert table.set_index("lag").loc[1, "correlation"] == pytest.approx(1)
+    reverse = lagged_correlation(panel, replace(MONTHLY, target="driver"), driver="y", max_lag=2)
+    np.testing.assert_allclose(reverse["correlation"], table["correlation"][::-1])
+
+
 def test_common_trend_does_not_imply_correlation():
     rng = np.random.default_rng(0)
     trend = np.arange(60.0) * 5
@@ -256,6 +281,13 @@ def test_plan_error_separates_volume_from_timing():
     assert shifted[["volume_error", "timing_error"]].tolist() == [0, 2]
     scaled = plan_error(panel.assign(plan=panel["y"] * 1.5), DAILY, plan="plan").iloc[0]
     assert scaled[["volume_error", "timing_error", "bias"]].tolist() == [0.5, 0, 0.5]
+
+
+def test_plan_error_never_offsets_different_series_or_months():
+    a = make_panel([10, -10], freq="D", start="2025-01-31").assign(plan=0)
+    b = a.assign(item="b", y=-a["y"])
+    row = plan_error(pd.concat([a, b]), DAILY, plan="plan").iloc[0]
+    assert row[["wape", "volume_error", "timing_error", "bias"]].tolist() == [1, 1, 0, 0]
 
 
 def test_plan_error_by_month_counts_rows_without_a_plan():
@@ -290,6 +322,32 @@ def test_months_that_are_cut_off_are_left_out():
     assert result.tables["month_end"]["month"].dt.month.tolist() == [2, 3]
 
 
+def test_coverage_uses_local_record_dates_before_netting_or_filtering():
+    dates = pd.to_datetime(["2025-01-15", "2025-02-10", "2025-03-17"]).tz_localize("Asia/Seoul")
+    records = pd.DataFrame({"item": "a", "date": dates, "y": [-1, 1, 0]})
+    result = run_eda(records, MONTHLY, SETTINGS)
+    assert result.tables["month_end"]["month"].dt.month.tolist() == [2]
+    # An early Saturday belongs to February, even though it is January in UTC.
+    records["date"] = pd.to_datetime(["2025-02-01", "2025-02-03", "2025-02-27"]).tz_localize(
+        "Asia/Seoul"
+    )
+    records["y"] = [3, 0, 1]
+    settings = replace(SETTINGS, holidays=("2025-02-28",), month_end_days=1)
+    result = run_eda(records, MONTHLY, settings)
+    assert result.tables["month_end"]["share"].tolist() == [0.25]
+    assert result.tables["monthly_pattern"]["median_share"].iloc[0] == 0.75
+
+
+def test_constant_totals_and_negative_groups_do_not_imply_seasonality_or_shares():
+    records = pd.concat([make_panel([2] * 24), make_panel([-1] * 24, item="b")])
+    settings = replace(SETTINGS, rank_by=("item",), group_by=("item",), fill_value=0)
+    result = run_eda(records, MONTHLY, settings)
+    assert "does not vary" in result.skipped["decomposition"]
+    assert "nonnegative" in result.skipped["concentration"]
+    assert result.tables["groups"]["share"].isna().all()
+    assert result.tables["demand_classes"]["volume_share"].isna().all()
+
+
 def test_report_marks_long_tables_and_keeps_zoned_times(tmp_path):
     days = pd.bdate_range("2025-01-01", "2025-06-30", tz="Asia/Seoul")
     records = pd.DataFrame({"item": "a", "date": days, "y": 1})
@@ -322,6 +380,70 @@ def test_plans_without_an_actual_are_reported():
     assert full["bias"] > gaps["bias"] + 0.2
 
 
+@pytest.mark.parametrize("backend", ["numpy_nullable", "pyarrow"])
+def test_plan_coverage_counts_both_directions_and_excludes_future_plans(backend):
+    if backend == "pyarrow":
+        pytest.importorskip("pyarrow")
+    records = make_panel([0, 10, 20])
+    records["date"] = records["date"].dt.tz_localize("Asia/Seoul")
+    records.index.name = "date"
+    plans = records[["date", "item"]].assign(plan=[2, 5, None])
+    other = plans.assign(item="b", plan=[-5, None, 0])
+    future = plans.iloc[:1].assign(date=plans["date"].max() + pd.offsets.MonthBegin(), plan=100)
+    result = run_eda(
+        records.convert_dtypes(dtype_backend=backend),
+        MONTHLY,
+        SETTINGS,
+        companions=pd.concat([plans, other, future]).convert_dtypes(dtype_backend=backend),
+        plan="plan",
+    )
+    facts = result.facts["plan_error"]
+    assert (facts["n_compared"], facts["n_without_plan"], facts["n_plans_left_out"]) == (2, 1, 2)
+    assert facts["share_left_out"] == pytest.approx(5 / 12)
+    assert facts["wape"] == pytest.approx(0.7)
+    monthly = result.facts["plan_error_by_month"]
+    assert monthly["n_defined"] == 1
+    assert monthly["worst_month"].month == 2
+
+
+def test_zero_denominators_and_no_plan_overlap():
+    records = make_panel([0, 0])
+    plans = records[["date", "item"]].assign(plan=0)
+    other = plans.assign(item="b")
+    result = run_eda(records, MONTHLY, SETTINGS, companions=pd.concat([plans, other]), plan="plan")
+    assert np.isnan(result.facts["plan_error"]["share_left_out"])
+    assert pd.isna(result.facts["plan_error_by_month"]["worst_month"])
+    skipped = run_eda(records, MONTHLY, SETTINGS, companions=other, plan="plan").skipped
+    assert "2 plans without a panel row" in skipped["plan_error"]
+
+
+@pytest.mark.parametrize(
+    "name, analysis",
+    [
+        ("month", "plan_error_by_month"),
+        ("median_share", "group_monthly_pattern"),
+        ("is_quarter_end", "group_month_end"),
+        ("even_share", "group_month_end"),
+    ],
+)
+def test_grouping_clashes_skip_only_affected_tables(name, analysis):
+    records = make_panel([1] * 31, freq="D", start="2025-01-01").rename(columns={"item": name})
+    schema = replace(DAILY, series=(name,))
+    settings = replace(SETTINGS, group_by=(name,))
+    result = run_eda(records, schema, settings, companions=records.assign(plan=0), plan="plan")
+    assert "clash" in result.skipped[analysis]
+    assert {"plan_error", "month_end"} <= result.tables.keys()
+
+
+def test_infinite_driver_and_invalid_calendar_do_not_stop_the_run():
+    records = make_panel([1, 3, 2, 6, 4, 1, 2])
+    settings = replace(SETTINGS, weekmask="0000000")
+    result = run_eda(records, MONTHLY, settings, companions=records.assign(x=np.inf), drivers=["x"])
+    assert "infinite" in result.skipped["drivers"]
+    assert "weekmask" in result.skipped["month_end"]
+    assert "trend" in result.tables
+
+
 def test_problems_in_one_analysis_do_not_stop_the_run():
     days = pd.bdate_range("2025-01-01", "2025-06-30")
     records = pd.DataFrame({"type": 1, "date": days, "y": 0})
@@ -345,15 +467,34 @@ def test_group_names_that_clash_with_results_are_rejected(name):
 
 def test_workbook_keeps_codes_as_text(tmp_path):
     days = pd.bdate_range("2025-01-01", "2025-06-30")
-    codes = ["=1+1", "a\x02b"]
+    codes = ["=1+1", "a\x02b", "#N/A"]
     records = pd.concat([pd.DataFrame({"item": c, "date": days, "y": 1}) for c in codes])
     settings = replace(SETTINGS, rank_by=("item",))
     paths = write_report(run_eda(records, MONTHLY, settings), tmp_path)
     cells = openpyxl.load_workbook(paths[0])["concentration"]["B"]
     assert [(cell.value, cell.data_type) for cell in cells[1:]] == [
+        ("#N/A", "s"),
         ("=1+1", "s"),
         ("a\ufffdb", "s"),
     ]
+
+
+def test_workbook_preserves_key_types_and_cleans_headers(tmp_path):
+    key = "=key\x03"
+    schema = replace(MONTHLY, series=(key, "local", "flag"))
+    records = make_panel([1, 2]).rename(columns={"item": key})
+    records[key] = 12345678901234567
+    records["local"] = records["date"].dt.tz_localize("Asia/Seoul").astype("category")
+    records["flag"] = True
+    settings = replace(SETTINGS, rank_by=schema.series)
+    paths = write_report(run_eda(records, schema, settings), tmp_path)
+    book = openpyxl.load_workbook(paths[0])
+    sheet = book["concentration"]
+    assert (sheet["B1"].value, sheet["B1"].data_type) == ("=key\ufffd", "s")
+    assert sheet["B2"].value == "12345678901234567"
+    assert sheet["C2"].value == records["date"].iloc[1]
+    assert sheet["D2"].data_type == "b"
+    assert sheet["E2"].data_type == "n"
 
 
 def load_example():
@@ -369,8 +510,9 @@ def test_example_finds_the_planted_patterns(tmp_path):
     cfg = tomllib.loads(example.CONFIG.read_text(encoding="utf-8"))
     schema = PanelSchema(**{**cfg["schema"], "series": tuple(cfg["schema"]["series"])})
     planted, settings = cfg["synthetic"], EdaSettings(**cfg["eda"])
-    records = example.make_records(planted, schema)
-    companions = example.make_companions(records, schema, planted)
+    records = example.make_records(planted, schema, settings)
+    assert not records[schema.time].isin(pd.to_datetime(settings.holidays)).any()
+    companions = example.make_companions(records, schema, cfg)
     result = run_eda(records, schema, settings, companions=companions, **cfg["companions"])
 
     assert not result.skipped
@@ -381,7 +523,8 @@ def test_example_finds_the_planted_patterns(tmp_path):
     assert result.facts["group_month_end"]["highest_group"] == "X"
     assert result.facts["group_month_end"]["lowest_group"] == "Z"
     lead = planted["production_lead_weeks"]
-    assert result.facts["drivers"]["strongest"].startswith(f"produced {lead} ")
+    (driver,) = cfg["companions"]["drivers"]
+    assert result.facts["drivers"]["strongest"].startswith(f"{driver} {lead} ")
 
     paths = write_report(result, tmp_path, synthetic=True)
     assert all("synthetic" in path.name for path in paths)

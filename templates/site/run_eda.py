@@ -23,8 +23,8 @@ def load_companions(config: dict) -> dict:
     The table has one row per series and period, stamped with the first day of the period.
 
     - Use the plan version known when the forecast is due, chosen with
-      shipcast.backtest.select_snapshot(). The final version looks better than the
-      plan really was.
+      shipcast.backtest.select_snapshot(). The final version may include information
+      unavailable at the forecast date.
     - Drivers are summed over all series, so they must be quantities that add up.
       Never sum stock levels over time to reach a coarser frequency.
     """

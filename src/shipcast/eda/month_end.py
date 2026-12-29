@@ -6,7 +6,12 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from shipcast.eda._inputs import as_days, require_columns, require_free_names
+from shipcast.eda._inputs import (
+    DEFAULT_WEEKMASK,
+    business_calendar,
+    require_columns,
+    require_free_names,
+)
 from shipcast.exceptions import InvalidInputError
 from shipcast.quality._inputs import as_float, require_datetime, require_table
 from shipcast.schema import PanelSchema
@@ -20,7 +25,7 @@ def monthly_pattern(
     *,
     by: Sequence[str] = (),
     holidays: Sequence[date | str] = (),
-    weekmask: str = "1111100",
+    weekmask: str = DEFAULT_WEEKMASK,
 ) -> pd.DataFrame:
     """Distribute the volume of each month over its remaining business days.
 
@@ -77,13 +82,12 @@ def monthly_pattern(
         raise InvalidInputError("time, target and by columns must not contain nulls")
 
     month = times.to_period("M")
-    calendar = _month_calendar(month.unique().sort_values(), holidays, weekmask)
+    business_days = business_calendar(weekmask, holidays)
+    calendar = _month_calendar(month.unique().sort_values(), business_days)
     n_days = pd.Series(month).map(calendar["n_days"]).to_numpy()
     day = times.to_numpy().astype("datetime64[D]")
     month_end = pd.Series(month).map(calendar["end"]).to_numpy().astype("datetime64[D]")
-    days_left = np.busday_count(
-        day + _ONE_DAY, month_end + _ONE_DAY, weekmask=weekmask, holidays=as_days(holidays)
-    )
+    days_left = np.busday_count(day + _ONE_DAY, month_end + _ONE_DAY, busdaycal=business_days)
     # Days off before the first business day have every business day left.
     days_left = np.minimum(days_left, n_days - 1)
 
@@ -117,7 +121,7 @@ def month_end_share(pattern: pd.DataFrame, *, last_days: int) -> pd.DataFrame:
         distribution would give) and ``is_quarter_end`` for calendar quarters.
 
     Raises:
-        InvalidInputError: If columns are missing or ``last_days`` is less than 1.
+        InvalidInputError: If columns are missing, names clash or ``last_days`` is less than 1.
 
     Examples:
         >>> import pandas as pd
@@ -138,6 +142,7 @@ def month_end_share(pattern: pd.DataFrame, *, last_days: int) -> pd.DataFrame:
     required = ["month", "days_left", "share", "cumulative_share"]
     require_table(pattern, required, "pattern")
     groups = [c for c in pattern.columns if c not in required[1:]]
+    require_free_names(groups, ["even_share", "is_quarter_end"])
     at_end = pattern.assign(share=pattern["share"].where(pattern["days_left"] < last_days, 0.0))
     grouped = at_end.groupby(groups, observed=True)
     result = grouped["share"].sum().to_frame()
@@ -147,13 +152,11 @@ def month_end_share(pattern: pd.DataFrame, *, last_days: int) -> pd.DataFrame:
     return result
 
 
-def _month_calendar(
-    months: pd.PeriodIndex, holidays: Sequence[date | str], weekmask: str
-) -> pd.DataFrame:
+def _month_calendar(months: pd.PeriodIndex, business_days: np.busdaycalendar) -> pd.DataFrame:
     """Return the last day and the number of business days of each month."""
     start = months.to_timestamp().to_numpy().astype("datetime64[D]")
     following = (months + 1).to_timestamp().to_numpy().astype("datetime64[D]")
-    n_days = np.busday_count(start, following, weekmask=weekmask, holidays=as_days(holidays))
+    n_days = np.busday_count(start, following, busdaycal=business_days)
     if (n_days == 0).any():
         raise InvalidInputError("a month has no business day; check holidays and weekmask")
     # Seconds are the coarsest unit pandas can store.

@@ -3,7 +3,9 @@
 import re
 import tomllib
 from collections.abc import Callable
+from datetime import datetime
 from importlib.resources import files
+from numbers import Integral
 from pathlib import Path
 from typing import Any
 
@@ -11,11 +13,15 @@ import pandas as pd
 
 from shipcast.eda.runner import EdaResult
 from shipcast.exceptions import InvalidInputError
+from shipcast.quality._inputs import column_names
 
 _WORKBOOK, _SUMMARY, _CHARTS = "eda_tables.xlsx", "eda_summary.md", "charts"
 _MAX_COLUMN_WIDTH = 60
+_WIDTH_SAMPLE_ROWS, _WIDTH_SCALE, _WIDTH_PADDING = 200, 1.3, 2
+_EXCEL_MAX_DATA_ROWS = 1_048_576 - 1
+_EXCEL_INTEGER_LIMIT = 10**15
 # Control characters other than tab, line feed and carriage return.
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 
 def write_report(
@@ -27,9 +33,9 @@ def write_report(
 ) -> list[Path]:
     """Write an Excel workbook, one PNG per chart and a Markdown summary.
 
-    Each chart shows data from the workbook sheet of the same name, so that it can
-    be redrawn as an editable chart in a presentation. Existing files with the same
-    names are replaced.
+    Charts use the full tables even if the workbook is truncated. Numbered
+    driver charts share the drivers sheet. Existing files with the same names
+    are replaced.
 
     Requires matplotlib and openpyxl (``pip install "shipcast[report]"``).
 
@@ -45,10 +51,10 @@ def write_report(
         Paths of the written files.
 
     Raises:
-        InvalidInputError: If ``max_rows`` is less than 1.
+        InvalidInputError: If ``max_rows`` is outside Excel's data row range.
     """
-    if max_rows < 1:
-        raise InvalidInputError("max_rows must be at least 1")
+    if not 1 <= max_rows <= _EXCEL_MAX_DATA_ROWS:
+        raise InvalidInputError(f"max_rows must be between 1 and {_EXCEL_MAX_DATA_ROWS}")
     labels = tomllib.loads(files("shipcast.eda").joinpath("labels.toml").read_text("utf-8"))
     folder = Path(folder)
     prefix = "synthetic_" if synthetic else ""
@@ -81,7 +87,7 @@ def _chart_functions(result: EdaResult) -> dict[str, Callable]:
         "monthly_pattern": lambda: plots.plot_monthly_pattern(tables["monthly_pattern"]),
         "month_end": lambda: plots.plot_month_end(tables["month_end"]),
         "group_monthly_pattern": lambda: plots.plot_monthly_pattern(
-            tables["group_monthly_pattern"], result.settings.group_by
+            tables["group_monthly_pattern"], column_names(result.settings.group_by)
         ),
         "demand_types": lambda: plots.plot_demand_types(tables["demand_types"]),
         "concentration": lambda: plots.plot_concentration(tables["concentration"]),
@@ -110,6 +116,8 @@ def _write_workbook(result: EdaResult, path: Path, labels: dict, max_rows: int) 
         else:
             continue
         rows.append((name, label["title"], label["question"], status, note))
+    if overview["sheet"].casefold() in {name.casefold() for name in result.tables}:
+        raise InvalidInputError("the overview sheet name clashes with an analysis")
     sheets = {overview["sheet"]: pd.DataFrame(rows, columns=overview["columns"])}
     sheets |= {name: table.head(max_rows) for name, table in result.tables.items()}
 
@@ -119,27 +127,34 @@ def _write_workbook(result: EdaResult, path: Path, labels: dict, max_rows: int) 
             sheet = writer.sheets[name]
             for cells in sheet.iter_rows():
                 for cell in cells:
-                    if cell.data_type == "f":  # Text such as "=A1" is a code, not a formula.
+                    # Codes like "=A1" and "#N/A" must stay literal text.
+                    if cell.data_type in {"f", "e"}:
                         cell.data_type = "s"
-            for cells in sheet.iter_cols(min_row=1, max_row=min(len(table) + 1, 200)):
+            for cells in sheet.iter_cols(
+                min_row=1, max_row=min(len(table) + 1, _WIDTH_SAMPLE_ROWS)
+            ):
                 width = max(len(str(cell.value)) for cell in cells if cell.value is not None)
                 letter = cells[0].column_letter
-                sheet.column_dimensions[letter].width = min(width * 1.3 + 2, _MAX_COLUMN_WIDTH)
+                sheet.column_dimensions[letter].width = min(
+                    width * _WIDTH_SCALE + _WIDTH_PADDING, _MAX_COLUMN_WIDTH
+                )
 
 
 def _for_excel(table: pd.DataFrame) -> pd.DataFrame:
-    """Drop time zones, keeping the local time, and replace control characters.
+    """Keep local times and sanitize both column names and values."""
+    # pandas 2 can keep the original time zone when mapping a Categorical.
+    return table.astype(object).map(_excel_value).rename(columns=_excel_value)
 
-    Excel can store neither.
-    """
-    result = table.copy()
-    for name in table.select_dtypes("datetimetz").columns:
-        result[name] = table[name].dt.tz_localize(None)
-    for name in table.select_dtypes(exclude=["number", "datetime", "datetimetz"]).columns:
-        result[name] = table[name].map(
-            lambda value: _CONTROL.sub("\ufffd", value) if isinstance(value, str) else value
-        )
-    return result
+
+def _excel_value(value: Any) -> Any:
+    """Preserve codes Excel would round and remove unsupported XML characters."""
+    if isinstance(value, str):
+        return _CONTROL.sub("\ufffd", value)
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.replace(tzinfo=None)
+    if isinstance(value, Integral) and abs(int(value)) >= _EXCEL_INTEGER_LIMIT:
+        return str(value)
+    return value
 
 
 def _cut_note(table: pd.DataFrame, labels: dict, max_rows: int) -> str:

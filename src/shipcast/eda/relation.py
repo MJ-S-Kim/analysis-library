@@ -5,9 +5,12 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
-from shipcast.eda._inputs import panel_values, require_free_names, total_series
+from shipcast.eda._inputs import CORRELATION_Z, panel_values, require_free_names, total_series
 from shipcast.exceptions import InsufficientHistoryError, InvalidInputError
+from shipcast.quality._inputs import column_names
 from shipcast.schema import PanelSchema
+
+_MIN_PAIRS = 3
 
 _ERROR_COLUMNS = (
     "wape", "volume_error", "timing_error", "bias", "n_compared", "n_without_plan",
@@ -36,13 +39,15 @@ def lagged_correlation(
     Returns:
         One row per lag with ``correlation``, ``limit``, ``exceeds_limit`` and
         ``n_pairs``. At a positive lag the driver comes **before** the target.
-        The limit covers pure noise in 95% of cases, so with many lags some
-        exceed it by chance.
+        At lag k, pair target[t] with driver[t-k]. The limit is an approximate
+        pointwise 95% white-noise reference using the remaining pair count.
+        Differencing can induce serial dependence. The reference does not
+        account for this, small samples or searching multiple lags.
 
     Raises:
         InsufficientHistoryError: If a lag leaves fewer than 3 pairs.
         InvalidInputError: If the panel violates the schema, lacks a period, has
-            null drivers, or ``max_lag`` is negative.
+            null or infinite drivers, or ``max_lag`` is negative.
 
     Examples:
         >>> import pandas as pd
@@ -68,7 +73,7 @@ def lagged_correlation(
     target, other = total_series(panel, schema), total_series(panel, schema, driver)
     if difference:
         target, other = target.diff().iloc[1:], other.diff().iloc[1:]
-    if len(target) - max_lag < 3:
+    if len(target) - max_lag < _MIN_PAIRS:
         raise InsufficientHistoryError(f"too few periods for max_lag={max_lag}")
 
     rows = []
@@ -77,7 +82,7 @@ def lagged_correlation(
         # Correlation is undefined for a constant, and numpy would warn about it.
         varies = pairs.nunique().min() > 1
         correlation = pairs["target"].corr(pairs["driver"]) if varies else np.nan
-        limit = 1.96 / np.sqrt(len(pairs))
+        limit = CORRELATION_Z / np.sqrt(len(pairs))
         rows.append((lag, correlation, limit, abs(correlation) > limit, len(pairs)))
     columns = ["lag", "correlation", "limit", "exceeds_limit", "n_pairs"]
     return pd.DataFrame(rows, columns=columns)
@@ -86,16 +91,16 @@ def lagged_correlation(
 def plan_error(
     panel: pd.DataFrame, schema: PanelSchema, *, plan: str, by: Sequence[str] = ()
 ) -> pd.DataFrame:
-    """Split the error of a plan into wrong monthly volume and wrong timing.
+    """Split absolute plan error into monthly net error and within-month cancellation.
 
-    If the monthly volume is right but the days are wrong, only the distribution
-    over days needs work. If the volume is wrong, the plan itself needs correction.
+    Only errors of opposite sign in the same series and month can offset each
+    other. Timing differences can cause this, as can unrelated forecast errors.
 
     Args:
         panel: One row per series and period, more detailed than a month for the
             timing to be visible. A plan without a row is not compared, which
-            hides over-planning; a panel built with ``fill_value=0`` has rows for
-            periods without actuals. ``plan`` must be the version known when the
+            may hide over-planning. A panel built with ``fill_value=0`` fills
+            gaps for observed series only. ``plan`` must be the version known when the
             forecast is due, see :func:`shipcast.backtest.select_snapshot`.
         schema: Column roles of ``panel``.
         plan: Numeric column with the planned quantity. Rows where it is null are
@@ -104,11 +109,12 @@ def plan_error(
 
     Returns:
         One row per group, or a single row, with the following columns. All errors
-        are relative to the absolute actuals.
+        use the sum of absolute actuals on compared rows as denominator.
+        They are NaN when this sum is zero.
 
         - ``wape``: total absolute error.
         - ``volume_error``: part that remains after summing each series by month.
-        - ``timing_error``: rest, caused by quantities on the wrong day.
+        - ``timing_error``: part that cancels within each series and month.
         - ``bias``: plan minus actual. Positive means over-planning.
         - ``n_compared`` and ``n_without_plan``: number of rows.
 
@@ -135,15 +141,19 @@ def plan_error(
         >>> result[["wape", "volume_error", "timing_error"]].values.tolist()
         [[0.5, 0.1, 0.4]]
     """
-    by = [by] if isinstance(by, str) else list(by)
+    by = column_names(by)
     if not set(by) <= {*schema.series, "month"}:
         raise InvalidInputError(f"by must name series columns or 'month', got {by}")
     require_free_names(by, _ERROR_COLUMNS)
+    require_free_names(
+        [*schema.keys, schema.target, plan],
+        ["_month", "_all", "_error", "_abs_error", "_abs_actual"],
+    )
     values = panel_values(panel, schema, (plan,))
     times = pd.DatetimeIndex(values[schema.time]).tz_localize(None)
     # Avoid the name "month", which may be a column of the panel.
     values["_month"] = times.to_period("M").to_timestamp()
-    has_plan = np.isfinite(values[plan])
+    has_plan = values[plan].notna()
     if not has_plan.any():
         raise InvalidInputError(f"{plan!r} has no usable value")
 
@@ -161,12 +171,14 @@ def plan_error(
     by_month = compared.groupby(cells, observed=True)["_error"].sum().abs()
     coarse = by_month.groupby(level=keys, observed=True).sum()
     actual = fine["_abs_actual"].where(fine["_abs_actual"] > 0)
+    # The triangle inequality rules out negative cancellation except for rounding.
+    cancellation = (fine["_abs_error"] - coarse).clip(lower=0)
     grouped = has_plan.groupby([values[c] for c in keys], observed=True)
     result = pd.DataFrame(
         {
             "wape": fine["_abs_error"] / actual,
             "volume_error": coarse / actual,
-            "timing_error": (fine["_abs_error"] - coarse) / actual,
+            "timing_error": cancellation / actual,
             "bias": fine["_error"] / actual,
             "n_compared": grouped.sum(),
             "n_without_plan": (~has_plan).groupby([values[c] for c in keys], observed=True).sum(),

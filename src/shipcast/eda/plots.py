@@ -16,6 +16,9 @@ _MAIN, _CONTRAST = "#257de0", "#f47230"
 _SURFACE, _TEXT, _MUTED, _GRID = "#ffffff", "#191919", "#666666", "#e4e4e4"
 _WIDTH, _HEIGHT, _DPI = 9.0, 4.2, 200
 _MAX_PANELS = 8
+_REFERENCE_LABEL = "white noise (approx. 95%)"
+_PLAN_LABELS = ("monthly net error", "within-month cancellation")
+_SHARE_TOP = 1.03
 
 
 def plot_trend(trend: pd.DataFrame, shifts: pd.DataFrame | None = None) -> Figure:
@@ -72,7 +75,12 @@ def plot_correlation(table: pd.DataFrame, title: str = "Correlation by lag") -> 
     """
     figure, (axes,) = _figure(title)
     axes.fill_between(
-        table["lag"], -table["limit"], table["limit"], color=_GRID, linewidth=0, label="noise (95%)"
+        table["lag"],
+        -table["limit"],
+        table["limit"],
+        color=_GRID,
+        linewidth=0,
+        label=_REFERENCE_LABEL,
     )
     axes.bar(table["lag"], table["correlation"], width=0.5, color=_MAIN, label="correlation")
     axes.axhline(0, color=_MUTED, linewidth=1)
@@ -106,7 +114,9 @@ def plot_monthly_pattern(pattern: pd.DataFrame, by: Sequence[str] = ()) -> Figur
     figure, all_axes = _figure(title, rows, columns, height=3.0 * rows + 0.8, share_x=True)
     for axes, (name, group) in zip(all_axes, shown, strict=False):
         _draw_pattern(axes, group)
-        axes.set_title(" / ".join(map(str, name)), loc="left", fontsize=9, color=_TEXT)
+        axes.set_title(
+            " / ".join(map(str, name)), loc="left", fontsize=9, color=_TEXT, parse_math=False
+        )
     for axes in all_axes[len(shown) :]:
         axes.set_visible(False)
     _legend(all_axes[0])
@@ -145,7 +155,7 @@ def plot_demand_types(types: pd.DataFrame) -> Figure:
     figure, all_axes = _figure("Demand types", 1, len(freqs), share_y=True)
     for axes, freq in zip(all_axes, freqs, strict=True):
         table = types[types["freq"] == freq].set_index("type")[["series_share", "volume_share"]]
-        table = table.reindex(order).fillna(0)
+        table = table.reindex(order, fill_value=0)
         position = range(len(order))
         axes.barh(
             [p + 0.2 for p in position], table["series_share"], 0.34, color=_MAIN, label="series"
@@ -176,7 +186,7 @@ def plot_concentration(ranking: pd.DataFrame) -> Figure:
     figure, (axes,) = _figure("Cumulative share of volume by rank")
     marker = "o" if len(ranking) <= 30 else None
     axes.plot(ranking["rank"], ranking["cumulative_share"], color=_MAIN, linewidth=2, marker=marker)
-    axes.set_ylim(0, 1.03)
+    axes.set_ylim(0, _SHARE_TOP)
     axes.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
     axes.xaxis.set_major_locator(MaxNLocator(integer=True))
     axes.set_xlabel("rank by volume")
@@ -192,8 +202,10 @@ def plot_plan_error(errors: pd.DataFrame) -> Figure:
     figure, (axes,) = _figure("Plan error relative to actuals")
     volume, timing = errors["volume_error"], errors["timing_error"]
     style = {"width": 18, "edgecolor": _SURFACE, "linewidth": 1}
-    axes.bar(errors["month"], volume, color=_MAIN, label="wrong monthly volume", **style)
-    axes.bar(errors["month"], timing, bottom=volume, color=_CONTRAST, label="wrong timing", **style)
+    axes.bar(errors["month"], volume, color=_MAIN, label=_PLAN_LABELS[0], **style)
+    axes.bar(
+        errors["month"], timing, bottom=volume, color=_CONTRAST, label=_PLAN_LABELS[1], **style
+    )
     axes.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
     _legend(axes)
     return figure
@@ -214,8 +226,12 @@ def _draw_pattern(axes: Axes, pattern: pd.DataFrame) -> None:
         pattern["days_left"], pattern["cumulative_median"], color=_MAIN, linewidth=2, label="median"
     )
     # Time runs to the right, towards the last business day.
-    axes.set_xlim(pattern["days_left"].max(), 0)
-    axes.set_ylim(0, 1.03)
+    if pattern["days_left"].max() > 0:
+        axes.set_xlim(pattern["days_left"].max(), 0)
+    # Returns can put cumulative net volume outside the usual percentage range.
+    axes.set_ylim(
+        min(0, pattern["cumulative_q25"].min()), max(_SHARE_TOP, pattern["cumulative_q75"].max())
+    )
     axes.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
     axes.xaxis.set_major_locator(MaxNLocator(5, integer=True))
     axes.set_xlabel("business days left")
@@ -232,7 +248,7 @@ def _figure(
     """Create a figure with quiet axes, without touching global matplotlib state."""
     figure = Figure(figsize=(_WIDTH, height), dpi=_DPI, layout="constrained", facecolor=_SURFACE)
     grid = figure.subplots(rows, columns, sharex=share_x, sharey=share_y, squeeze=False)
-    figure.suptitle(title, x=0.01, ha="left", fontsize=12, color=_TEXT)
+    figure.suptitle(title, x=0.01, ha="left", fontsize=12, color=_TEXT, parse_math=False)
     for axes in grid.flat:
         axes.spines[["top", "right", "left"]].set_visible(False)
         axes.spines["bottom"].set_color(_GRID)

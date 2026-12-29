@@ -19,31 +19,39 @@ ROOT = Path(__file__).parents[1]
 CONFIG = ROOT / "config" / "example_eda_synthetic.toml"
 
 
-def make_records(cfg: dict, schema: PanelSchema) -> pd.DataFrame:
+def make_records(cfg: dict, schema: PanelSchema, settings: EdaSettings) -> pd.DataFrame:
     """Create shipments on business days with the patterns described above."""
     rng = np.random.default_rng(cfg["seed"])
     site, customer = schema.series
-    days = pd.bdate_range(cfg["start"], cfg["end"])
-    left = np.busday_count(
-        days.to_numpy().astype("datetime64[D]"),
-        (days + pd.offsets.MonthEnd(0)).to_numpy().astype("datetime64[D]"),
+    workday = pd.offsets.CustomBusinessDay(weekmask=settings.weekmask, holidays=settings.holidays)
+    days = pd.date_range(cfg["start"], cfg["end"], freq=workday)
+    # busday_count includes the shipping day and excludes the start of next month.
+    left = (
+        np.busday_count(
+            days.to_numpy().astype("datetime64[D]"),
+            (days + pd.offsets.MonthBegin()).to_numpy().astype("datetime64[D]"),
+            busdaycal=workday.calendar,
+        )
+        - 1
     )
-    season = 1 + cfg["season_amplitude"] * np.sin(2 * np.pi * days.day_of_year / 365)
+    phase = days.day_of_year / cfg["season_days"]
+    season = 1 + cfg["season_amplitude"] * np.sin(2 * np.pi * phase)
     level = np.where(days >= pd.Timestamp(cfg["level_shift_on"]), 1 + cfg["level_shift"], 1)
 
     parts = []
     for number in range(cfg["n_customers"]):
         size = cfg["size_decay"] ** number
         name, surge = list(cfg["sites"].items())[number % len(cfg["sites"])]
-        chance = np.clip(size**0.5 * (1 + surge * (left < 5)) / 2, 0.01, 1)
+        multiplier = 1 + surge * (left < settings.month_end_days)
+        chance = np.clip(cfg["base_chance"] * np.sqrt(size) * multiplier, cfg["min_chance"], 1)
         ships = rng.random(len(days)) < chance
-        mean = cfg["mean_quantity"] * size * season * level * (1 + surge * (left < 5))
+        mean = cfg["mean_quantity"] * size * season * level * multiplier
         parts.append(
             pd.DataFrame(
                 {
                     schema.time: days[ships],
                     site: name,
-                    customer: f"C{number + 1:02}",
+                    customer: cfg["customer_format"].format(number + 1),
                     schema.target: rng.poisson(mean[ships]) + 1,
                 }
             )
@@ -51,18 +59,21 @@ def make_records(cfg: dict, schema: PanelSchema) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
-def make_companions(records: pd.DataFrame, schema: PanelSchema, cfg: dict) -> pd.DataFrame:
+def make_companions(records: pd.DataFrame, schema: PanelSchema, config: dict) -> pd.DataFrame:
     """Create plans spread evenly within a month and production that leads shipments."""
+    cfg = config["synthetic"]
+    plan = config["companions"]["plan"]
+    (production,) = config["companions"]["drivers"]
     rng = np.random.default_rng(cfg["seed"])
     series = list(schema.series)
-    panel = build_panel(records, schema, fill_value=0)
+    panel = build_panel(records, schema, fill_value=config["eda"]["fill_value"])
     by_month = panel.groupby([*series, panel[schema.time].dt.to_period("M")])[schema.target]
     volume_error = rng.normal(1, cfg["plan_volume_error"], len(panel))
-    panel["planned"] = by_month.transform("mean") * volume_error
+    panel[plan] = by_month.transform("mean") * volume_error
     # Production of one week is shipped some weeks later.
     lead = cfg["production_lead_weeks"]
     ahead = panel.groupby(series)[schema.target].shift(-lead).fillna(panel[schema.target])
-    panel["produced"] = ahead * rng.normal(1, cfg["production_noise"], len(panel))
+    panel[production] = ahead * rng.normal(1, cfg["production_noise"], len(panel))
     return panel.drop(columns=schema.target)
 
 
@@ -70,10 +81,10 @@ def main() -> None:
     cfg = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
     schema = PanelSchema(**{**cfg["schema"], "series": tuple(cfg["schema"]["series"])})
     settings = EdaSettings(**cfg["eda"])
-    records = make_records(cfg["synthetic"], schema)
+    records = make_records(cfg["synthetic"], schema, settings)
 
     # Each analysis can be used on its own ...
-    panel = build_panel(records, schema, fill_value=0)
+    panel = build_panel(records, schema, fill_value=settings.fill_value)
     print("[synthetic] Demand types of single series")
     print(classify_demand(panel, schema).head().round(2).to_string(), end="\n\n")
 
@@ -82,7 +93,7 @@ def main() -> None:
         records,
         schema,
         settings,
-        companions=make_companions(records, schema, cfg["synthetic"]),
+        companions=make_companions(records, schema, cfg),
         **cfg["companions"],
     )
     folder = ROOT / cfg["output"]["folder"]

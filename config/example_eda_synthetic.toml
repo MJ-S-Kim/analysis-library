@@ -32,9 +32,13 @@ seed = 7
 start = "2023-10-02"
 end = "2026-09-27"
 n_customers = 30
+customer_format = "C{:02}"
+base_chance = 0.5
+min_chance = 0.01
 # Customer sizes fall off quickly, so that a few customers hold most of the volume.
 size_decay = 0.8
 mean_quantity = 400
+season_days = 365
 season_amplitude = 0.25
 level_shift_on = "2025-04-07"
 level_shift = 0.4

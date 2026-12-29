@@ -5,9 +5,12 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from shipcast.eda._inputs import total_series
+from shipcast.eda._inputs import CORRELATION_Z, require_free_names, total_series
 from shipcast.exceptions import InsufficientHistoryError, InvalidInputError
 from shipcast.schema import PanelSchema
+
+_SEASONAL_SMOOTHER = 7
+_SHUFFLE_QUANTILE = 0.95
 
 
 def total_by_period(
@@ -53,11 +56,16 @@ def total_by_period(
         if season_length < 1:
             raise InvalidInputError("season_length must be at least 1")
         result["season_change"] = _relative_change(total, season_length)
+    require_free_names([schema.time], result.columns)
     return result.reset_index()
 
 
 def decompose(
-    panel: pd.DataFrame, schema: PanelSchema, *, season_length: int, seasonal_smoother: int = 7
+    panel: pd.DataFrame,
+    schema: PanelSchema,
+    *,
+    season_length: int,
+    seasonal_smoother: int = _SEASONAL_SMOOTHER,
 ) -> pd.DataFrame:
     """Split the total into trend, seasonality and remainder with STL.
 
@@ -79,8 +87,8 @@ def decompose(
 
     Raises:
         InsufficientHistoryError: If there are fewer than two full seasons.
-        InvalidInputError: If the panel violates the schema, lacks a period, or
-            a parameter is out of range.
+        InvalidInputError: If the panel violates the schema, lacks a period, the total
+            does not vary or a parameter is out of range.
     """
     total = total_series(panel, schema)
     if season_length < 2 or seasonal_smoother < 3 or seasonal_smoother % 2 == 0:
@@ -91,6 +99,9 @@ def decompose(
         raise InsufficientHistoryError(
             f"decomposition needs {2 * season_length} periods, found {len(total)}"
         )
+    require_free_names([schema.time], ["observed", "trend", "seasonal", "remainder"])
+    if total.nunique() == 1:
+        raise InvalidInputError("the total does not vary")
     fit = _fit_stl(total.to_numpy(), season_length, seasonal_smoother)
     return pd.DataFrame(
         {
@@ -132,7 +143,7 @@ def component_strength(components: pd.DataFrame) -> pd.Series:
     strength = {}
     for name in ("trend", "seasonal"):
         variance = (components[name] + remainder).var()
-        strength[name] = max(0.0, 1 - remainder.var() / variance) if variance else np.nan
+        strength[name] = max(0.0, 1 - remainder.var() / variance) if variance > 0 else np.nan
     return pd.Series(strength)
 
 
@@ -140,19 +151,17 @@ def seasonal_strength_limit(
     components: pd.DataFrame,
     *,
     season_length: int,
-    seasonal_smoother: int = 7,
+    seasonal_smoother: int = _SEASONAL_SMOOTHER,
     n_shuffles: int = 200,
     seed: int = 0,
 ) -> float:
-    """Return the seasonal strength that data without seasonality would reach.
+    """Return the 95th percentile of seasonal strength after shuffling.
 
-    Three years of pure noise easily give a strength of 0.4. The series without
-    its trend is therefore shuffled, which removes any seasonality, and decomposed
-    again many times. A real pattern should exceed the returned limit.
-
-    Shuffling also removes the dependence between neighboring periods. A strongly
-    dependent series without seasonality therefore exceeds the limit more often than
-    in 5% of cases, and with few seasons a weak pattern may stay below it.
+    Refit STL to permutations of the detrended observations. This descriptive
+    reference measures how much apparent seasonality STL can extract after
+    randomizing the order. It is not a calibrated significance threshold:
+    detrending is estimated and shuffling breaks serial dependence. With few
+    cycles even a real pattern may fall below the reference.
 
     Requires statsmodels (``pip install "shipcast[stats]"``).
 
@@ -164,7 +173,7 @@ def seasonal_strength_limit(
         seed: Seed of the random order, for repeatable results.
 
     Returns:
-        Strength exceeded in 5% of the shuffled series.
+        Empirical quantile, or NaN for constant detrended values.
 
     Raises:
         InvalidInputError: If a component column is missing or ``n_shuffles`` is
@@ -174,13 +183,15 @@ def seasonal_strength_limit(
         raise InvalidInputError("n_shuffles must be at least 1")
     component_strength(components)  # Validates the columns.
     detrended = (components["seasonal"] + components["remainder"]).to_numpy()
+    if np.ptp(detrended) == 0:
+        return np.nan
     rng = np.random.default_rng(seed)
     strengths = []
     for _ in range(n_shuffles):
         fit = _fit_stl(rng.permutation(detrended), season_length, seasonal_smoother)
         parts = {"trend": fit.trend, "seasonal": fit.seasonal, "remainder": fit.resid}
         strengths.append(component_strength(pd.DataFrame(parts))["seasonal"])
-    return float(np.quantile(strengths, 0.95))
+    return float(np.quantile(strengths, _SHUFFLE_QUANTILE))
 
 
 def autocorrelation(panel: pd.DataFrame, schema: PanelSchema, *, max_lag: int) -> pd.DataFrame:
@@ -194,8 +205,8 @@ def autocorrelation(panel: pd.DataFrame, schema: PanelSchema, *, max_lag: int) -
         max_lag: Largest distance in periods.
 
     Returns:
-        One row per lag with ``correlation``, ``limit`` (the size expected from
-        pure noise in 95% of cases) and ``exceeds_limit``.
+        One row per lag with ``correlation``, ``limit`` (an approximate pointwise
+        95% white-noise reference) and ``exceeds_limit``.
 
     Raises:
         InsufficientHistoryError: If there are not more than ``max_lag`` periods.
@@ -212,7 +223,7 @@ def autocorrelation(panel: pd.DataFrame, schema: PanelSchema, *, max_lag: int) -
     if total.nunique() == 1:
         raise InvalidInputError("the total does not vary")
     correlation = acf(total.to_numpy(), nlags=max_lag, fft=False)[1:]
-    limit = 1.96 / np.sqrt(len(total))
+    limit = CORRELATION_Z / np.sqrt(len(total))
     return pd.DataFrame(
         {
             "lag": range(1, max_lag + 1),
@@ -229,10 +240,10 @@ def find_level_shifts(
     """Find periods at which the typical total differs before and after.
 
     The median of the ``window`` periods from each point on is compared with the
-    median of the ``window`` periods before it. Medians ignore single surges. This is
-    a rule to find points worth checking, not a test: steady growth that reaches
-    ``min_change`` within ``window`` is reported too, and changes in the first or
-    last ``window`` periods cannot be judged.
+    median of the ``window`` periods before it. Each split needs a full window
+    on both sides and must reduce the sum of absolute deviations. This rule
+    can flag steady growth as well as abrupt changes. Short windows, especially
+    one or two periods, are sensitive to single surges.
 
     Args:
         panel: One row per series and period.
@@ -270,7 +281,8 @@ def find_level_shifts(
         ([5], [0.8181818181818182])
     """
     total = total_series(panel, schema)
-    if window < 1 or min_change <= 0:
+    require_free_names([schema.time], ["before", "after", "change"])
+    if window < 1 or not np.isfinite(min_change) or min_change <= 0:
         raise InvalidInputError("window and min_change must be positive")
     if len(total) < 2 * window:
         raise InsufficientHistoryError(f"needs {2 * window} periods, found {len(total)}")
@@ -284,7 +296,9 @@ def find_level_shifts(
     step = result["after"] - result["before"]
     with np.errstate(divide="ignore", invalid="ignore"):
         result.insert(2, "change", step.to_numpy() / result["before"].abs().to_numpy())
-    candidates = result[result["change"].abs() >= min_change]
+    # Even windows can have different midpoint medians but overlapping median
+    # intervals. Then a single level fits just as well as two.
+    candidates = result[(result["change"].abs() >= min_change) & (result["gain"] > 0)]
     order = candidates.sort_values("gain", ascending=False, kind="stable").index
     position = pd.Series(range(len(total)), index=total.index)
     kept: list[pd.Timestamp] = []

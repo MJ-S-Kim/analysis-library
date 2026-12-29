@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from shipcast.eda._inputs import DEFAULT_WEEKMASK, business_calendar, require_free_names
 from shipcast.eda.month_end import month_end_share, monthly_pattern
 from shipcast.eda.profile import profile_columns
 from shipcast.eda.relation import lagged_correlation, plan_error
@@ -27,7 +28,19 @@ from shipcast.eda.trend import (
 )
 from shipcast.exceptions import InsufficientHistoryError, InvalidInputError, ShipcastError
 from shipcast.panel import build_panel
+from shipcast.quality._inputs import (
+    as_float,
+    column_names,
+    require_datetime,
+    require_table,
+    share_of,
+)
 from shipcast.schema import PanelSchema
+
+_CURVE_COLUMNS = ("median_share", "cumulative_q25", "cumulative_median", "cumulative_q75")
+_CURVE_QUANTILES = (0.25, 0.5, 0.75)
+_CONCENTRATION_SHARE = 0.8
+_SHARE_TOLERANCE = 1e-12
 
 
 @dataclass(frozen=True)
@@ -59,7 +72,7 @@ class EdaSettings:
     rank_by: tuple[str, ...] = ()
     demand_freqs: tuple[str, ...] = ("D", "W-MON", "MS")
     holidays: tuple[date | str, ...] = ()
-    weekmask: str = "1111100"
+    weekmask: str = DEFAULT_WEEKMASK
     fill_value: float | None = None
 
 
@@ -117,6 +130,11 @@ def run_eda(
     """
     if companions is None and (plan is not None or drivers):
         raise InvalidInputError("plan and drivers need companions")
+    require_table(records, [*schema.keys, schema.target], "records")
+    if len(set(schema.keys)) != len(schema.keys):
+        raise InvalidInputError("series and time columns must be distinct")
+    records = records.reset_index(drop=True)
+    drivers = column_names(drivers)
     panel = build_panel(records, schema, fill_value=settings.fill_value)
     result = EdaResult(schema, settings)
 
@@ -171,13 +189,13 @@ def _required(settings: EdaSettings, name: str) -> tuple[str, ...]:
     columns = getattr(settings, name)
     if not columns:
         raise InvalidInputError(f"{name} is not set")
-    return tuple(columns)
+    return tuple(column_names(columns))
 
 
 def _require_filled(settings: EdaSettings) -> None:
     """Explain that intermittency cannot be judged without zeros."""
-    if settings.fill_value is None:
-        raise InvalidInputError("fill_value is not set, so no demand and no data look alike")
+    if settings.fill_value != 0:
+        raise InvalidInputError("intermittency needs fill_value=0 for periods without records")
 
 
 def _profile_facts(table: pd.DataFrame) -> dict[str, Any]:
@@ -211,6 +229,7 @@ def _level_shifts(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSetting
     return table, {
         "n_shifts": len(table),
         "min_change": settings.shift_min_change,
+        "window": settings.shift_window,
         # Without these, no shift found could be read as no shift anywhere.
         "first_checked": periods.iloc[settings.shift_window],
         "last_checked": periods.iloc[-settings.shift_window],
@@ -243,14 +262,15 @@ def _autocorrelation(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSett
 def _monthly_pattern(
     records: pd.DataFrame, schema: PanelSchema, settings: EdaSettings, by: tuple[str, ...]
 ) -> Outcome:
+    require_free_names(by, _CURVE_COLUMNS)
     pattern = _complete_months(records, schema, settings, by)
     # Months have different lengths. Keep only days that exist in every month.
     shortest = pattern.groupby([*by, "month"], observed=True).size().min()
     pattern = pattern[pattern["days_left"] < shortest]
     grouped = pattern.groupby([*by, "days_left"], observed=True)
-    table = grouped["cumulative_share"].quantile([0.25, 0.5, 0.75]).unstack()
-    table.columns = ["cumulative_q25", "cumulative_median", "cumulative_q75"]
-    table.insert(0, "median_share", grouped["share"].median())
+    table = grouped["cumulative_share"].quantile(_CURVE_QUANTILES).unstack()
+    table.columns = _CURVE_COLUMNS[1:]
+    table.insert(0, _CURVE_COLUMNS[0], grouped["share"].median())
     table = table.reset_index().sort_values(
         [*by, "days_left"], ascending=[True] * len(by) + [False]
     )
@@ -265,18 +285,20 @@ def _complete_months(
     """Return the monthly pattern without a first or last month that is cut off."""
     calendar = {"holidays": settings.holidays, "weekmask": settings.weekmask}
     pattern = monthly_pattern(records, schema, by=by, **calendar)
-    # Judge by all records together, since a single group may simply ship rarely.
-    overall = monthly_pattern(records, schema, **calendar) if by else pattern
-    if overall.empty:
+    if pattern.empty:
         raise InsufficientHistoryError("no month with a positive total")
-    active = overall[overall["share"] != 0].groupby("month")["days_left"].agg(["min", "max"])
-    n_days = overall.groupby("month").size()
-    first, last = active.index[0], active.index[-1]
+    # Check coverage before volumes are netted, rolled to working days or filtered by group.
+    days = business_calendar(**calendar)
+    first = records[schema.time].min().date()
+    last = records[schema.time].max().date()
+    first_month, last_month = pd.Timestamp(first).replace(day=1), pd.Timestamp(last).replace(day=1)
     cut = set()
-    if active.loc[first, "max"] < n_days[first] - 1:
-        cut.add(first)
-    if active.loc[last, "min"] > 0:
-        cut.add(last)
+    if first > np.busday_offset(first_month.date(), 0, roll="forward", busdaycal=days):
+        cut.add(first_month)
+    if last < np.busday_offset(
+        (last_month + pd.offsets.MonthEnd()).date(), 0, roll="backward", busdaycal=days
+    ):
+        cut.add(last_month)
     pattern = pattern[~pattern["month"].isin(cut)]
     if pattern.empty:
         raise InsufficientHistoryError("no complete month")
@@ -336,7 +358,7 @@ def _demand_types(records: pd.DataFrame, schema: PanelSchema, settings: EdaSetti
     if not settings.demand_freqs:
         raise InvalidInputError("demand_freqs is not set")
     tables, facts = [], []
-    for freq in settings.demand_freqs:
+    for freq in column_names(settings.demand_freqs):
         at_freq = replace(schema, freq=freq)
         panel = build_panel(records, at_freq, fill_value=settings.fill_value)
         classes = classify_demand(panel, at_freq, **_calendar(freq, settings))
@@ -344,9 +366,9 @@ def _demand_types(records: pd.DataFrame, schema: PanelSchema, settings: EdaSetti
         table.insert(0, "freq", freq)
         tables.append(table)
         regular = classes["type"].isin(["smooth", "erratic"])
-        facts.append(
-            f"{freq} {regular.mean():.0%} ({classes.loc[regular, 'volume_share'].sum():.0%})"
-        )
+        share = classes["volume_share"]
+        volume = f"{share[regular].sum():.0%}" if share.notna().any() else "-"
+        facts.append(f"{freq} {regular.mean():.0%} ({volume})")
     return pd.concat(tables, ignore_index=True), {"frequent": ", ".join(facts)}
 
 
@@ -359,10 +381,11 @@ def _demand_classes(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSetti
 def _concentration(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSettings) -> Outcome:
     table = concentration(panel, schema, by=_required(settings, "rank_by"))
     # The first rank at which the target share is reached, not the last one below it.
-    n_for_80 = int((table["cumulative_share"] < 0.8 - 1e-12).sum()) + 1
+    n_for_80 = int((table["cumulative_share"] < _CONCENTRATION_SHARE - _SHARE_TOLERANCE).sum()) + 1
     return table, {
         "n_groups": len(table),
         "largest_share": table["share"].iloc[0],
+        "threshold": _CONCENTRATION_SHARE,
         "n_for_80": n_for_80,
         "share_for_80": n_for_80 / len(table),
     }
@@ -373,16 +396,20 @@ def _join_companions(
 ) -> pd.DataFrame:
     """Add companion columns to the panel."""
     keys = list(schema.keys)
-    missing = sorted({*keys, *columns} - set(companions.columns))
-    if missing:
-        raise InvalidInputError(f"companions is missing columns: {missing}")
+    require_table(companions, [*keys, *columns], "companions")
+    require_datetime(companions, schema.time)
+    if companions[keys].isna().any(axis=None):
+        raise InvalidInputError("companions has null values in key columns")
     if companions.duplicated(keys).any():
         raise InvalidInputError("companions has more than one row per series and period")
     clash = sorted(set(columns) & set(panel.columns))
     if clash:
         raise InvalidInputError(f"companion columns clash with panel columns: {clash}")
+    other = companions[[*keys, *columns]].reset_index(drop=True)
+    # Match build_panel's native datetime dtype even for Arrow timestamps.
+    other[schema.time] = pd.DatetimeIndex(other[schema.time])
     try:
-        return panel.merge(companions[[*keys, *columns]], on=keys, how="left")
+        return panel.merge(other, on=keys, how="left")
     except ValueError as error:  # Key types differ, such as text and numbers.
         raise InvalidInputError(f"companions cannot be joined: {error}") from error
 
@@ -396,23 +423,34 @@ def _plan_error(
 ) -> Outcome:
     if plan is None:
         raise InvalidInputError("no plan given")
+    if by:
+        require_free_names(schema.series, [by])
     joined = _join_companions(panel, companions, schema, [plan])
+    if not by:
+        omitted = _plans_without_actual(joined, companions, schema, plan)
+        if not joined[plan].notna().any():
+            raise InvalidInputError(
+                f"no comparable plan: {omitted['n_plans_left_out']} plans without a panel row, "
+                f"{len(joined)} panel rows without a plan"
+            )
     table = plan_error(joined, schema, plan=plan, by=by)
     names = ["wape", "volume_error", "timing_error", "bias"]
     if not by:
         first = table.iloc[0]
         return table, {
             **first[names].to_dict(),
-            **_plans_without_actual(joined, companions, schema, plan),
+            **omitted,
             "n_without_plan": int(first["n_without_plan"]),
             "n_compared": int(first["n_compared"]),
         }
-    worst = table.loc[table["wape"].idxmax()] if table["wape"].notna().any() else table.iloc[0]
+    defined = table.dropna(subset=["wape"])
+    worst = defined.loc[defined["wape"].idxmax()] if not defined.empty else None
     return table, {
         "n_months": len(table),
-        "worst_month": worst["month"],
-        "worst": worst["wape"],
-        "n_over": int((table["bias"] > 0).sum()),
+        "n_defined": len(defined),
+        "worst_month": worst["month"] if worst is not None else pd.NaT,
+        "worst": worst["wape"] if worst is not None else np.nan,
+        "n_over": int((defined["bias"] > 0).sum()),
     }
 
 
@@ -420,10 +458,19 @@ def _plans_without_actual(
     joined: pd.DataFrame, companions: pd.DataFrame, schema: PanelSchema, plan: str
 ) -> dict[str, Any]:
     """Count the plans within the panel's range that found no row to compare with."""
-    in_range = companions[schema.time].between(joined[schema.time].min(), joined[schema.time].max())
-    planned, compared = companions.loc[in_range, plan], joined[plan]
-    n_left_out = int(planned.notna().sum() - compared.notna().sum())
-    share = 1 - compared.abs().sum() / planned.abs().sum() if n_left_out else 0.0
+    times = pd.DatetimeIndex(companions[schema.time])
+    in_range = (times >= joined[schema.time].min()) & (times <= joined[schema.time].max())
+    planned = companions.loc[in_range, list(schema.keys)].copy()
+    planned[schema.time] = times[in_range]
+    volume = as_float(companions.loc[in_range], plan)
+    if np.isinf(volume).any():
+        raise InvalidInputError(f"{plan!r} contains infinite values")
+    matched = pd.MultiIndex.from_frame(planned).isin(
+        pd.MultiIndex.from_frame(joined[list(schema.keys)])
+    )
+    left_out = ~matched & volume.notna()
+    n_left_out = int(left_out.sum())
+    share = share_of(volume, left_out)
     return {"n_plans_left_out": n_left_out, "share_left_out": share}
 
 
