@@ -65,7 +65,7 @@ def _count_problems(column: pd.Series) -> dict[str, int]:
     problems = dict.fromkeys(_CODES, 0)
     problems["Q201"] = int(column.isna().sum())
     # Work on distinct values, which are far fewer than the records in most columns.
-    counts = column.value_counts()
+    counts = column.value_counts(sort=False)
     counts = counts[counts > 0]
     if len(counts) == 1 and len(column) > 1:
         problems["Q204"] = int(counts.iloc[0])
@@ -74,27 +74,25 @@ def _count_problems(column: pd.Series) -> dict[str, int]:
     ):
         return problems
 
-    values = pd.Series(counts.index.astype(object))
+    values = counts.index.astype(object)
     counts = pd.Series(counts.to_numpy())
-    types = values.map(type)
-    by_type = counts.groupby(types, sort=False).sum()
-    problems["Q203"] = int(by_type.sum() - by_type.max()) if len(by_type) else 0
+    if values.inferred_type != "string":
+        # Count types before grouping equal values such as 1, 1.0 and True.
+        by_type = column.dropna().map(type).value_counts(sort=False)
+        problems["Q203"] = int(by_type.sum() - by_type.max()) if len(by_type) else 0
+        is_text = values.map(lambda value: isinstance(value, str)).to_numpy(dtype=bool)
+        values, counts = values[is_text], counts[is_text]
 
-    is_text = types.eq(str)
-    text, counts = values[is_text], counts[is_text]
-    folded = text.map(lambda value: "".join(value.split()).casefold())
+    folded = values.map(lambda value: "".join(value.split()).casefold())
     blank = folded == ""
     problems["Q202"] = int(counts[blank].sum())
     counts, folded = counts[~blank], folded[~blank]
-    problems["Q205"] = _count_less_common(counts, folded)
+    total = counts.sum()
+    grouped = counts.groupby(folded, sort=False)
+    problems["Q205"] = int(total - grouped.max().sum())
     # Compare folded text once per spelling, so that Q205 is not counted here again.
-    counts = counts.groupby(folded, sort=False).sum()
+    counts = grouped.sum()
     without_zeros = counts.index.map(lambda value: value.lstrip("0"))
-    problems["Q206"] = _count_less_common(counts, without_zeros)
+    grouped = counts.groupby(without_zeros, sort=False)
+    problems["Q206"] = int(total - grouped.max().sum())
     return problems
-
-
-def _count_less_common(counts: pd.Series, groups: pd.Series | pd.Index) -> int:
-    """Count the records that do not use the most common notation of their group."""
-    grouped = counts.groupby(groups, sort=False)
-    return int((grouped.sum() - grouped.max()).sum())

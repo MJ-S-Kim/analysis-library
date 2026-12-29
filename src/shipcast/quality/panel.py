@@ -35,7 +35,8 @@ def check_panel(
 
     Returns:
         Result table described in the module README, with codes ``Q401`` to
-        ``Q406``. Series that are always zero appear only in ``Q406``.
+        ``Q406``. Series that are always zero are excluded from ``Q403``
+        through ``Q405``, but can still have gaps (``Q402``).
 
     Raises:
         InvalidInputError: If the table is empty, columns are missing or have a
@@ -88,16 +89,17 @@ def check_panel(
         finding("Q401", len(absent), n_periods),
         finding("Q402", n_gaps, int(n_expected.sum())),
     ]
-    rows += [
-        finding(code, len(members), n_series, target_share=share_of(value, series.isin(members)))
-        for code, members in flagged.items()
-    ]
-    if n_periods <= inactive_periods:
-        # No series can be inactive that long, so finding none would prove nothing.
-        reason = f"inactive_periods is {inactive_periods}, but the panel has {n_periods} periods"
-        rows = [
-            skipped(row["code"], reason) if row["code"] in ("Q403", "Q404") else row for row in rows
-        ]
+    for code, members in flagged.items():
+        if active.empty and code != "Q406":
+            rows.append(skipped(code, "no series with a nonzero value"))
+        elif code in ("Q403", "Q404") and n_periods <= inactive_periods:
+            reason = (
+                f"inactive_periods is {inactive_periods}, but the panel has {n_periods} periods"
+            )
+            rows.append(skipped(code, reason))
+        else:
+            share = share_of(value, series.isin(members))
+            rows.append(finding(code, len(members), n_series, target_share=share))
     return to_table(rows)
 
 

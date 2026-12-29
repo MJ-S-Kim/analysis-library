@@ -34,7 +34,7 @@ def main() -> None:
     )
 
     # The output describes the real data. Do not send it outside or to an external AI service.
-    print(result.round(3).to_string())
+    print(result.to_string(float_format="{:g}".format))
     print()
     print(result["status"].value_counts().to_string())
     print("Report every fail, review and skipped row to the user. Do not change the data.")

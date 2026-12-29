@@ -46,7 +46,7 @@ def normalize_nulls(records: pd.DataFrame) -> pd.DataFrame:
     for name, dtype in records.dtypes.items():
         # Nullable pandas 2 and Arrow floats can store NaN separately from NA.
         if dtype.kind == "f" and isinstance(dtype, pd.api.extensions.ExtensionDtype):
-            result[name] = records[name].astype(float)
+            result[name] = result[name].astype(float)
     return result
 
 

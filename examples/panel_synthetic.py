@@ -5,14 +5,11 @@ Only ``freq`` changes. The total stays the same at every frequency.
 
 import tomllib
 from dataclasses import replace
-from pathlib import Path
 
-from quality_synthetic import make_clean_records
+from quality_synthetic import CONFIG, make_clean_records
 
 from shipcast import PanelSchema
 from shipcast.panel import build_panel
-
-CONFIG = Path(__file__).parents[1] / "config" / "example_quality_synthetic.toml"
 
 
 def main() -> None:

@@ -96,6 +96,18 @@ def test_clean_columns_report_every_check_as_ok():
     assert set(result["status"]) == {"ok"}
 
 
+def test_equal_values_can_have_different_types():
+    records = pd.DataFrame({"code": pd.Series([1, 1.0, 2.0, None], dtype=object)})
+    result = check_columns(records)
+    assert result.loc["Q203", ["n_affected", "share"]].tolist() == [1, 0.25]
+
+
+def test_leading_zeros_are_compared_after_combining_spelling_counts():
+    records = pd.DataFrame({"code": ["A", "A", "a", "0A", "0A", "00a", " "]})
+    result = check_columns(records)
+    assert result.loc[["Q202", "Q205", "Q206"], "n_affected"].tolist() == [1, 1, 3]
+
+
 @pytest.mark.parametrize("dtype", ["object", "string", "category"])
 def test_text_checks_work_for_every_text_dtype(dtype):
     records = pd.DataFrame({"code": pd.Series(["01", "1", "x", None], dtype=dtype)})
@@ -140,6 +152,23 @@ def test_clean_records_pass_and_unchecked_range_is_skipped():
     result = check_records(make_records(), time="date", target="y")
     assert result.loc["Q302", "status"] == "skipped"
     assert set(result.drop("Q302")["status"]) == {"ok"}
+
+
+def test_missing_dates_and_quantities_cannot_pass_dependent_checks():
+    records = make_records().assign(date=pd.NaT, y=np.nan)
+    result = check_records(records, time="date", target="y", expected_end="2025-12-31")
+    assert result.loc[["Q301", "Q303"], "status"].tolist() == ["fail", "fail"]
+    skipped = result.drop(["Q301", "Q303"])
+    assert (skipped["status"] == "skipped").all()
+    assert (skipped["note"] != "").all()
+
+
+def test_no_nonzero_quantities_or_comparable_days_and_months():
+    records = pd.DataFrame({"date": pd.to_datetime(["2025-01-01", "2025-04-01"]), "y": 0})
+    result = check_records(records, time="date", target="y")
+    assert result.loc[["Q306", "Q308"], "status"].tolist() == ["skipped", "skipped"]
+    one_day = check_records(records.iloc[:1], time="date", target="y")
+    assert one_day.loc["Q307", "status"] == "skipped"
 
 
 def test_expected_end_includes_the_whole_day():
@@ -227,6 +256,13 @@ def test_panel_shorter_than_inactive_periods_is_not_reported_as_ok():
     assert result.loc[["Q403", "Q404"], "status"].tolist() == ["skipped", "skipped"]
 
 
+def test_all_zero_series_can_have_gaps_but_no_first_or_last_activity():
+    panel = make_panel({"a": {0: 0, 2: 0}, "b": {1: 0}})
+    result = check_panel(panel, SCHEMA, min_periods=2, inactive_periods=1)
+    assert result.loc[["Q402", "Q406"], "n_affected"].tolist() == [1, 2]
+    assert (result.loc["Q403":"Q405", "status"] == "skipped").all()
+
+
 def test_panel_rejects_data_it_cannot_judge():
     panel = make_panel({"a": {0: 1, 1: 2}})
     wrong_day = panel.assign(month=panel["month"] + pd.Timedelta(days=1))
@@ -265,6 +301,30 @@ def test_versions_without_any_publication_time_are_not_reported_as_ok():
     assert result["status"].tolist() == ["fail", "skipped", "skipped", "skipped"]
 
 
+def test_versions_compare_arrow_and_pandas_timestamps_at_the_same_instant():
+    pa = pytest.importorskip("pyarrow")
+    month = pd.Timestamp("2025-05-01", tz="Asia/Seoul")
+    at = pd.array(
+        [month, month + pd.Timedelta(hours=1)], dtype=pd.ArrowDtype(pa.timestamp("us", "UTC"))
+    )
+    plans = pd.DataFrame({"month": month, "at": at})
+    result = check_versions(plans, keys="month", period="month", published_at="at")
+    assert result["n_affected"].tolist() == [0, 0, 1, 0]
+    with pytest.raises(InvalidInputError, match="time zone"):
+        check_versions(
+            plans.assign(month=month.tz_localize(None)),
+            keys="month",
+            period="month",
+            published_at="at",
+        )
+
+
+def test_plan_key_cannot_identify_the_version():
+    plans = pd.DataFrame({"month": [pd.Timestamp("2025-05-01")], "at": pd.NaT})
+    with pytest.raises(InvalidInputError, match="exclude"):
+        check_versions(plans, keys=["month", "at"], period="month", published_at="at")
+
+
 # --- join
 
 
@@ -300,6 +360,37 @@ def test_join_counts_match_the_actual_merge():
     assert result.loc["Q607", "n_affected"] == (merged.groupby("index").size() > 1).sum()
     added = merged["y"].sum() / left["y"].sum() - 1
     assert result.loc["Q607", "target_share"] == pytest.approx(added)
+
+
+@pytest.mark.parametrize("dtype", ["Float64", "double[pyarrow]"])
+def test_join_preserves_key_positions_across_parts(dtype):
+    if "pyarrow" in dtype:
+        pytest.importorskip("pyarrow")
+    left = pd.DataFrame(
+        {"id": pd.array([1, 2, None], dtype=dtype), "y": [-2, 3, 5]}, index=[0, 1, 0]
+    )
+    right = pd.DataFrame({"id": [1, 1, 1]})
+    before = left.copy()
+    result = check_join(left, right, on="id", relationship="many_to_one", target="y")
+    assert result.loc[["Q601", "Q603", "Q607"], "n_affected"].tolist() == [1, 1, 1]
+    assert result.loc[["Q601", "Q603", "Q607"], "target_share"].tolist() == [0.5, 0.3, 0.4]
+    pd.testing.assert_frame_equal(left, before)
+
+
+def test_join_preserves_long_document_numbers_across_integer_types():
+    first = 1000000000000000001
+    left = pd.DataFrame({"id": [first, first + 1], "y": [1, 3]})
+    right = pd.DataFrame({"id": np.array([first, first], dtype="uint64")})
+    result = check_join(left, right, on="id", relationship="one_to_one", target="y")
+    assert result["n_affected"].tolist() == [0, 0, 1, 0, 0, 2, 1]
+    assert result.loc["Q607", "target_share"] == 0.25
+
+
+def test_numeric_categories_match_numeric_keys():
+    left = pd.DataFrame({"id": pd.Categorical([1, 2]), "y": [1, 2]})
+    right = pd.DataFrame({"id": [1, 2]})
+    result = check_join(left, right, on="id", relationship="one_to_one", target="y")
+    assert (result["status"] == "ok").all()
 
 
 def test_null_keys_are_reported_but_never_matched():

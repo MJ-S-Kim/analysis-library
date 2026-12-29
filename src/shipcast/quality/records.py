@@ -55,8 +55,8 @@ def check_records(
 
     Returns:
         Result table described in the module README, with codes ``Q301`` to
-        ``Q308``. If most values of a group are identical, the others cannot be
-        judged by ``Q306``, and its ``note`` tells how many there are.
+        ``Q308``. When a group's quartiles coincide, ``Q306`` reports how
+        many values differ from that common value in its ``note``.
 
     Raises:
         InvalidInputError: If the table is empty, columns are missing or have a
@@ -91,15 +91,22 @@ def check_records(
     rows = [_records_finding("Q301", day.isna(), value, time)]
     if outside is None:
         rows.append(skipped("Q302", "no expected_start or expected_end given"))
+    elif day.isna().all():
+        rows.append(skipped("Q302", "no dates"))
     else:
         rows.append(_records_finding("Q302", outside, value, time))
         # Wrong dates would add months without records and distort the checks below.
         day = day.mask(outside)
+    rows.append(_records_finding("Q303", value.isna(), value, target))
+    if value.isna().all():
+        rows += [skipped(code, "no target values") for code in ("Q304", "Q305", "Q306")]
+    else:
+        rows += [
+            _records_finding("Q304", value < 0, value, target),
+            _records_finding("Q305", value == 0, value, target),
+            _extreme_values(value, records[by], outlier_factor, target),
+        ]
     rows += [
-        _records_finding("Q303", value.isna(), value, target),
-        _records_finding("Q304", value < 0, value, target),
-        _records_finding("Q305", value == 0, value, target),
-        _extreme_values(value, records[by], outlier_factor, target),
         _busy_days(day, value, busy_day_factor, time),
         _changed_months(day, value, month_change_factor, time),
     ]
@@ -137,6 +144,8 @@ def _as_day(bound: date | str, day: pd.Series) -> pd.Timestamp:
 
 def _extreme_values(value: pd.Series, groups: pd.DataFrame, factor: float, column: str) -> dict:
     """Count values far outside the quartiles on a logarithmic scale."""
+    if not value.any():
+        return skipped("Q306", "no nonzero target values")
     # Infinite values have no place in the quartiles but are extreme by definition.
     size = np.log(value.abs().where((value != 0) & np.isfinite(value)))
     if groups.columns.empty:
@@ -168,6 +177,8 @@ def _busy_days(day: pd.Series, value: pd.Series, factor: float, column: str) -> 
     counts = day.value_counts()
     if counts.empty:
         return skipped("Q307", "no valid dates")
+    if len(counts) == 1:
+        return skipped("Q307", "only one active day")
     busy = counts.index[counts > factor * counts.median()]
     return finding(
         "Q307",
@@ -188,6 +199,8 @@ def _changed_months(day: pd.Series, value: pd.Series, factor: float, column: str
     inner = counts.reindex(range(int(month.min()) + 1, int(month.max())), fill_value=0)
     if len(inner) < 2:
         return skipped("Q308", "needs at least four months")
+    if not inner.any():
+        return skipped("Q308", "no records between the first and last months")
     before = inner.shift()
     changed = inner.index[(inner > factor * before) | (inner * factor < before)]
     return finding(

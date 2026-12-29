@@ -84,7 +84,7 @@ def show(title: str, result: pd.DataFrame) -> None:
     """Print the findings that need attention, including checks that did not run."""
     print(f"[synthetic] {title}")
     found = result[result["status"] != "ok"]
-    print("all ok" if found.empty else found.round(3).to_string(), end="\n\n")
+    print("all ok" if found.empty else found.to_string(float_format="{:g}".format), end="\n\n")
 
 
 def main() -> None:

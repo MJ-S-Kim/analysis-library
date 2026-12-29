@@ -43,7 +43,9 @@ def check_join(
     Returns:
         Result table described in the module README, with codes ``Q601`` to
         ``Q607``. For ``Q607``, ``target_share`` is the volume that the join
-        would **add** relative to the total, so 1.0 means a doubled total.
+        would **add** relative to the left table's total absolute volume.
+        A left join doubles that volume when the share is 1.0. Null keys
+        never match here, even though pandas would join them to each other.
 
     Raises:
         InvalidInputError: If a table is empty, columns are missing, a key is
@@ -72,7 +74,7 @@ def check_join(
     require_table(right, on, "right")
     value = as_float(left, target)
     left_key, right_key = normalize_nulls(left[on]), normalize_nulls(right[on])
-    _require_same_kind(left_key, right_key)
+    _prepare_keys(left_key, right_key)
 
     # How many rows of each table hold the key of each row.
     in_left, in_right = _count_keys(left_key, right_key)
@@ -129,12 +131,19 @@ def _repeated_keys(code: str, n_rows: np.ndarray, allowed: bool) -> dict:
     return finding(code, int((n_rows > 1).sum()), len(n_rows))
 
 
-def _require_same_kind(left: pd.DataFrame, right: pd.DataFrame) -> None:
-    """Reject keys that can never match because their types differ."""
+def _prepare_keys(left: pd.DataFrame, right: pd.DataFrame) -> None:
+    """Check key types and preserve integer precision in the two working tables."""
     for name in left.columns:
+        types = [
+            dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
+            for dtype in (left[name].dtype, right[name].dtype)
+        ]
         for is_kind in (pd.api.types.is_numeric_dtype, pd.api.types.is_datetime64_any_dtype):
-            if is_kind(left[name].dtype) != is_kind(right[name].dtype):
+            if is_kind(types[0]) != is_kind(types[1]):
                 raise InvalidInputError(
                     f"{name!r} has type {left[name].dtype} in left but {right[name].dtype} in "
                     "right; read codes as text in both"
                 )
+        # Concatenating signed and unsigned integers can round distinct IDs to one float.
+        if {dtype.kind for dtype in types} == {"i", "u"}:
+            left[name] = left[name].astype(object)
