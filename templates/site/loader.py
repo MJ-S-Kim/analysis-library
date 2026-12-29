@@ -16,7 +16,7 @@ CONFIG = Path(__file__).with_name("config.toml")
 
 
 def extract(config: dict) -> None:
-    """Read the source, reduce it and save the result to ``config["paths"]["extracted"]``.
+    """Save the needed columns of the source to ``config["paths"]["extracted"]``.
 
     Run this script as shown in LOADER_GUIDE.md after changing the source,
     extraction settings or logic. Changing the panel frequency alone does not require it.
@@ -39,8 +39,12 @@ def extract(config: dict) -> None:
     # - Do not fill nulls or remove outliers on your own. A surge at the end of a month
     #   can be real demand, and it is what the forecast has to learn.
     # - Check for duplicates over all parts together, because a check within each part
-    #   misses those that span two. Use the confirmed source row key, since several
-    #   legitimate events can share the same series and date.
+    #   misses those that span two. Several legitimate events can share the same series
+    #   and date, so only a key from the source can tell them from duplicates.
+    # - Required for every source: collect its key columns from all parts and call
+    #   shipcast.quality.validate_record_key(). If it fails, report the counts from
+    #   summarize_duplicates() and stop. The user decides which records to remove.
+    # - Never number the rows to obtain a key. It always passes and hides duplicates.
 
     # Step 3. Join other tables, if there are any.
     # - Set validate= to the expected relationship in every merge. "many_to_many"
@@ -50,16 +54,16 @@ def extract(config: dict) -> None:
     # - Keep versioned plans in their own table with their publication times. Joining
     #   every revision to a shipment repeats its quantity, and without the publication
     #   time a later revision leaks future information into the forecast.
+    # - Call validate_record_key() on the result with config["records"]["key"]. It fails
+    #   if a join repeated a record.
     # - Compare row counts and target totals before and after each join. Preserve
     #   unmatched rows and report their count and share of the volume.
 
-    # Step 4. Reduce only if the result is still too large, and ask the user first.
-    # - Keep the finest detail that may be needed later. Detail lost here can only be
-    #   recovered by extracting again. Never group into periods longer than a day.
-    # - Resolve missing keys and quantities with the user first. By default groupby
-    #   drops null keys and sum can turn an all-null group into zero.
-    # - If a group spans parts, sum its subtotals after combining them. Compare row
-    #   counts and target totals before and after each aggregation.
+    # Step 4. Keep one row per source record, including the key columns.
+    # - Do not aggregate. It removes the key, so duplicates can no longer be found, and
+    #   the lost detail can only be recovered by extracting again.
+    # - If the result is too large, drop unused columns first. If that is not enough,
+    #   stop and ask the user how to split it.
 
     # Step 5. Save to CONFIG.parent / config["paths"]["extracted"].
     # - Prefer Parquet. CSV loses the types, so codes and dates must be converted again.
@@ -73,8 +77,9 @@ def load(config: dict) -> pd.DataFrame:
         config: Parsed content of config.toml.
 
     Returns:
-        One table containing every column named in ``config["schema"]``. The time
-        column is a datetime, the target is numeric and codes are strings.
+        One row per source record, with every column named in
+        ``config["records"]["key"]`` and ``config["schema"]``. The time column is a
+        datetime, the target is numeric and codes are strings.
     """
     # Step 1. Read CONFIG.parent / config["paths"]["extracted"], never the source itself.
     # - For CSV, specify code columns as strings, the saved file's null markers and

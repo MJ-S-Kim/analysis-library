@@ -1,10 +1,10 @@
-"""Check that build_panel accepts the loaded table.
+"""Check that the loaded records have a unique key and can be made into a panel.
 
 Run it from the copied folder with the Python interpreter in LOADER_GUIDE.md.
 
-It checks the format only. A date or quantity column with the right type but the
-wrong meaning passes as well. Confirm the column choices with the user
-even if the script prints OK.
+It cannot check meaning. A row number used as the key passes, and so does a date or
+quantity column with the right type but the wrong meaning. Confirm the key and the
+column choices with the user even if the script prints OK.
 """
 
 import tomllib
@@ -14,13 +14,19 @@ from loader import CONFIG, load
 
 from shipcast import PanelSchema
 from shipcast.panel import build_panel
+from shipcast.quality import summarize_duplicates, validate_record_key
 
 
 def main() -> None:
     config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
     schema = PanelSchema(**{**config["schema"], "series": tuple(config["schema"]["series"])})
 
+    key = config["records"]["key"]
+
     table = load(config)
+    # Print the counts first, so that they are visible when the key is rejected.
+    print(summarize_duplicates(table, key, target=schema.target).to_string(), end="\n\n")
+    validate_record_key(table, key)
     panel = build_panel(table, schema, **config["panel"])
 
     # These lines show figures from the real data. Do not send them outside, not even
@@ -34,7 +40,9 @@ def main() -> None:
     # A missing row and a duplicate of equal quantity can cancel out in the total.
     print(f"loaded total     : {_total(table[schema.target]):,} (compare with the source)")
     print(f"panel total      : {_total(panel[schema.target]):,} (includes filled periods)")
-    print("OK: build_panel completed. Verify the dates and totals against the source.")
+    print("OK: the key is unique and build_panel completed.")
+
+    print("Review Q104 if it is not ok, and verify the dates and totals against the source.")
 
 
 def _total(values: pd.Series) -> int | float:

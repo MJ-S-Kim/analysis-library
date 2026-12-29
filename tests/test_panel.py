@@ -223,6 +223,7 @@ def test_copied_template_runs_once_it_is_filled_in(tmp_path):
     for role, column in {"time": '"date"', "target": '"y"', "series": '["item"]'}.items():
         todo = '["TODO"]' if role == "series" else '"TODO"'
         config = config.replace(f"{role} = {todo}", f"{role} = {column}")
+    config = config.replace('key = ["TODO"]', 'key = ["document"]')
     config = config.replace('extracted = "TODO"', 'extracted = "records.csv"')
     config = config.replace("# fill_value = 0", "fill_value = 1")
     (site / "config.toml").write_text(config, encoding="utf-8")
@@ -230,7 +231,8 @@ def test_copied_template_runs_once_it_is_filled_in(tmp_path):
     loader = loader.replace(
         'raise NotImplementedError("Implement extract() by following LOADER_GUIDE.md")',
         "dates = ['2026-01-05', '2026-01-07']\n"
-        "    records = pd.DataFrame({'item': 'A', 'date': dates, 'y': [1, 2]})\n"
+        "    records = pd.DataFrame({'document': [1, 2], 'date': dates, 'y': [1, 2]})\n"
+        "    records['item'] = 'A'\n"
         "    records.to_csv(CONFIG.parent / config['paths']['extracted'], index=False)",
     )
     loader = loader.replace(
@@ -238,6 +240,19 @@ def test_copied_template_runs_once_it_is_filled_in(tmp_path):
         "return pd.read_csv(CONFIG.parent / config['paths']['extracted'], parse_dates=['date'])",
     )
     (site / "loader.py").write_text(loader, encoding="utf-8")
+    # Reuse the filled copy to confirm that a repeated key stops the check.
+    repeated = tmp_path / "repeated"
+    shutil.copytree(site, repeated)
+    broken = loader.replace("'document': [1, 2]", "'document': [1, 1]")
+    (repeated / "loader.py").write_text(broken, encoding="utf-8")
+    subprocess.run([sys.executable, "loader.py"], cwd=repeated, check=True)
+    rejected = subprocess.run(
+        [sys.executable, "check_loader.py"], cwd=repeated, capture_output=True, text=True
+    )
+    assert rejected.returncode != 0
+    assert "is shared by 2 of 2 records" in rejected.stderr
+    assert "Q103" in rejected.stdout
+
     for script in ("loader.py", "check_loader.py"):
         result = subprocess.run([sys.executable, script], cwd=site, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr

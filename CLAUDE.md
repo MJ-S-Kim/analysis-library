@@ -40,7 +40,7 @@
 
 ## 구조
 ```
-src/shipcast/        패키지 (backtest/ = 모범 모듈, panel/ = 기록 → 패널 집계)
+src/shipcast/        패키지 (backtest/ = 모범 모듈, panel/ = 기록 → 패널 집계, quality/ = 품질 점검)
 templates/site/      로더 양식 (저장소 밖으로 복사해서 채움)
 tests/               pytest
 examples/            가상 데이터 사용 예
@@ -91,7 +91,7 @@ config/              예제 설정 (실제 설정은 저장소 밖)
 
 ## 실데이터를 처음 받았을 때
 모델링 전에 확인하고 사용자에게 보고한다.
-1. 행의 단위와 키 중복, 기간 범위와 누락
+1. 행의 단위와 고유 키(`validate_record_key`로 확인, 행 번호를 붙여 만들지 않음), 기간 범위와 누락
 2. 출하가 없던 기간이 0으로 있는지, 행 자체가 없는지 (`run_backtest`는 0으로 채워진 행이 필요하다)
 3. 계획의 버전·발행 시점 기록 여부와 과거 보관 범위
 4. 취소·반품·음수, 단위 혼재, 품목·고객 코드 변경
@@ -99,7 +99,7 @@ config/              예제 설정 (실제 설정은 저장소 밖)
 
 ## 다음 개발 순서 (제안, 착수 전 사용자와 확인)
 1. 회사 전용 로더: `templates/site/`를 저장소 밖으로 복사하고 `LOADER_GUIDE.md`를 따른다
-2. 데이터 품질 점검(`quality`)과 탐색 분석(`eda`) 모듈
+2. 데이터 품질 점검(`quality`, 고유 키 검사까지 완료)과 탐색 분석(`eda`) 모듈
 3. 기준선 backtest: naive, seasonal naive, 현행 계획
 4. 통계 모델(statsmodels·Prophet) → 피처 + XGBoost 순으로 `Forecaster` 추가
 5. 오차 분석: 고객군별, lead별, 월말 집중 구간

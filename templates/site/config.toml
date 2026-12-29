@@ -10,6 +10,14 @@
 # Output of extract() and input of load(), relative to the copied folder.
 extracted = "TODO"
 
+[records]
+# Required. Columns that together identify one row of the table returned by load(),
+# such as a document number and its line number. check_loader.py stops if a key is
+# null or repeated.
+# Use identifiers from the source. A row number added by the loader is always unique,
+# so the check would pass while the same event is counted twice.
+key = ["TODO"]
+
 [schema]
 # Roles of the columns in the table returned by load().
 
