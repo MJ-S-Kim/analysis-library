@@ -49,10 +49,11 @@ freq = "D"
 # by = ["TODO"]
 
 [quality.panel]
-# Required by check_quality.py. Both are numbers of periods at schema.freq, so change
-# them together with freq.
-# min_periods: history a series needs before it can be modeled.
-# inactive_periods: periods without demand after which a series counts as stopped.
+# Required by check_quality.py. Uncomment both lines and replace both zeros with
+# positive counts of periods at schema.freq. Revisit them when freq changes.
+# min_periods: history needed from the first nonzero value to the end of the panel.
+# inactive_periods: periods without a nonzero value at the start or end of the panel
+# for a series to count as starting late or having stopped.
 # min_periods = 0
 # inactive_periods = 0
 

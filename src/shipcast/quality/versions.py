@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import pandas as pd
 
 from shipcast.exceptions import InvalidInputError
-from shipcast.quality._findings import finding, to_table
+from shipcast.quality._findings import finding, skipped, to_table
 from shipcast.quality._inputs import (
     column_names,
     normalize_nulls,
@@ -25,7 +25,8 @@ def check_versions(
 
     Args:
         plans: One row per plan and published version.
-        keys: Columns that identify a plan, including ``period``.
+        keys: Columns that identify a plan, including ``period`` and excluding
+            ``published_at``, which distinguishes its versions.
         period: Datetime column with the first day of the planned period.
         published_at: Datetime column with the publication time of a version.
 
@@ -35,7 +36,8 @@ def check_versions(
 
     Raises:
         InvalidInputError: If the table is empty, columns are missing or have a
-            wrong type, ``period`` is not one of ``keys``, or a key is null.
+            wrong type, only one time column has a time zone, the plan keys
+            omit ``period`` or include ``published_at``, or a key is null.
 
     Examples:
         >>> import pandas as pd
@@ -55,6 +57,8 @@ def check_versions(
     keys = column_names(keys)
     if period not in keys:
         raise InvalidInputError(f"keys must include the period column {period!r}")
+    if published_at in keys:
+        raise InvalidInputError(f"keys must exclude the publication time {published_at!r}")
     require_table(plans, [*keys, published_at], "plans")
     for column in (period, published_at):
         require_datetime(plans, column)
@@ -64,14 +68,21 @@ def check_versions(
 
     published = plans[published_at]
     dated = plans[published.notna()]
+    rows = [finding("Q501", int(published.isna().sum()), len(plans), column=published_at)]
+    if dated.empty:
+        reason = "no publication times"
+        return to_table(rows + [skipped(code, reason) for code in ("Q502", "Q503", "Q504")])
+
+    # Compare pandas and Arrow timestamps on the same footing.
+    times = pd.DatetimeIndex(dated[published_at])
+    starts = pd.DatetimeIndex(dated[period])
+    if (times.tz is None) != (starts.tz is None):
+        raise InvalidInputError("period and published_at must both have a time zone or neither")
+    late = times > starts
     n_versions = dated.drop_duplicates().groupby(keys, observed=True).size()
-    return to_table(
-        [
-            finding("Q501", int(published.isna().sum()), len(plans), column=published_at),
-            finding("Q502", int(dated.duplicated().sum()), len(plans), column=published_at),
-            finding(
-                "Q503", int((published > plans[period]).sum()), len(plans), column=published_at
-            ),
-            finding("Q504", int((n_versions == 1).sum()), len(n_versions), column=published_at),
-        ]
-    )
+    rows += [
+        finding("Q502", int(dated.duplicated().sum()), len(plans), column=published_at),
+        finding("Q503", int(late.sum()), len(plans), column=published_at),
+        finding("Q504", int((n_versions == 1).sum()), len(n_versions), column=published_at),
+    ]
+    return to_table(rows)

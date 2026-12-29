@@ -40,16 +40,18 @@ def as_float(data: pd.DataFrame, column: str) -> pd.Series:
 
 
 def normalize_nulls(records: pd.DataFrame) -> pd.DataFrame:
-    """Make NaN and NA agree for both null checks and duplicate comparisons."""
-    result = records.copy(deep=False)
+    """Make NaN and NA agree for null checks and comparisons, and give rows a clean index."""
+    # Parts read separately repeat their labels, and an index can share its name with a column.
+    result = records.reset_index(drop=True)
     for name, dtype in records.dtypes.items():
         # Nullable pandas 2 and Arrow floats can store NaN separately from NA.
         if dtype.kind == "f" and isinstance(dtype, pd.api.extensions.ExtensionDtype):
-            result[name] = records[name].astype(float)
+            result[name] = result[name].astype(float)
     return result
 
 
 def share_of(volume: pd.Series, affected: pd.Series) -> float:
     """Return the share of the total absolute volume held by the affected rows."""
     total = volume.abs().sum()
-    return volume[affected].abs().sum() / total if total else np.nan
+    # A single infinite quantity makes every share meaningless.
+    return volume[affected].abs().sum() / total if 0 < total < np.inf else np.nan

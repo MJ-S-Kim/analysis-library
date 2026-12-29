@@ -47,7 +47,13 @@ _COLUMNS = ["code", "column", "check", "status", "unit", "n_affected", "share", 
 
 
 def finding(
-    code: str, n_affected: int, total: int, *, column: str = "", target_share: float = np.nan
+    code: str,
+    n_affected: int,
+    total: int,
+    *,
+    column: str = "",
+    target_share: float = np.nan,
+    note: str = "",
 ) -> dict[str, Any]:
     """Describe the outcome of one check as a row of the result table."""
     check, unit, status_if_found = _CHECKS[code]
@@ -60,13 +66,13 @@ def finding(
         "n_affected": int(n_affected),
         "share": n_affected / total if total else np.nan,
         "target_share": target_share,
-        "note": "",
+        "note": note,
     }
 
 
 def skipped(code: str, reason: str) -> dict[str, Any]:
     """Describe a check that could not run, so that it is never mistaken for a pass."""
-    return {**finding(code, 0, 0), "status": "skipped", "note": reason}
+    return {**finding(code, 0, 0, note=reason), "status": "skipped"}
 
 
 def to_table(rows: list[dict[str, Any]]) -> pd.DataFrame:

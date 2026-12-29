@@ -43,12 +43,14 @@ def check_join(
     Returns:
         Result table described in the module README, with codes ``Q601`` to
         ``Q607``. For ``Q607``, ``target_share`` is the volume that the join
-        would **add** relative to the total, so 1.0 means a doubled total.
+        would **add** relative to the left table's total absolute volume.
+        A left join doubles that volume when the share is 1.0. Null keys
+        never match here, even though pandas would join them to each other.
 
     Raises:
         InvalidInputError: If a table is empty, columns are missing, a key is
-            text in one table and numeric in the other, ``relationship`` is
-            unknown, or ``target`` is not numeric.
+            a number or date in only one table, ``relationship`` is unknown, or
+            ``target`` is not numeric.
 
     Examples:
         >>> import pandas as pd
@@ -74,15 +76,17 @@ def check_join(
     left_key, right_key = normalize_nulls(left[on]), normalize_nulls(right[on])
     _require_same_kind(left_key, right_key)
 
-    left_null, right_null = _null_rows(left_key), _null_rows(right_key)
-    n_right_matches = _count_matches(left_key, right_key[~right_null.to_numpy()], left_null)
-    n_left_matches = _count_matches(right_key, left_key[~left_null.to_numpy()], right_null)
-    left_repeats, right_repeats = _REPEATS_ALLOWED[relationship]
+    # How many rows of each table hold the key of each row.
+    in_left, in_right = _count_keys(left_key, right_key)
+    of_left, of_right = slice(None, len(left)), slice(len(left), None)
+    left_null, right_null = left_key.isna().any(axis=1), right_key.isna().any(axis=1)
+    n_matches = pd.Series(in_right[of_left])
+    unmatched = ~left_null & (n_matches == 0)
+    repeated = n_matches > 1
 
-    unmatched = ~left_null & (n_right_matches == 0)
-    repeated = n_right_matches > 1
     total = value.abs().sum()
-    added = (value.abs() * (n_right_matches - 1))[repeated].sum()
+    added = (value.abs() * (n_matches - 1))[repeated].sum()
+    left_repeats, right_repeats = _REPEATS_ALLOWED[relationship]
     return to_table(
         [
             finding(
@@ -92,46 +96,51 @@ def check_join(
             finding(
                 "Q603", int(unmatched.sum()), len(left), target_share=share_of(value, unmatched)
             ),
-            finding("Q604", int((~right_null & (n_left_matches == 0)).sum()), len(right)),
-            _repeated_keys("Q605", left_key, left_null, left_repeats),
-            _repeated_keys("Q606", right_key, right_null, right_repeats),
+            finding("Q604", int((~right_null & (in_left[of_right] == 0)).sum()), len(right)),
+            _repeated_keys("Q605", in_left[of_left], left_repeats),
+            _repeated_keys("Q606", in_right[of_right], right_repeats),
             finding(
                 "Q607",
                 int(repeated.sum()),
                 len(left),
-                target_share=added / total if total else np.nan,
+                target_share=added / total if 0 < total < np.inf else np.nan,
             ),
         ]
     )
 
 
-def _null_rows(key: pd.DataFrame) -> pd.Series:
-    """Mark rows with a null in the key."""
-    return pd.Series(key.isna().any(axis=1).to_numpy())
+def _count_keys(left: pd.DataFrame, right: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Count the rows of each table that hold the key of each row, left rows first."""
+    both = pd.concat([left, right], ignore_index=True)
+    number = both.groupby(list(both.columns), observed=True, sort=False).ngroup()
+    # Keys containing a null have no number. pandas would join them to each other, but a
+    # missing key is not a match, so they are counted as zero.
+    number = number.fillna(-1).to_numpy(dtype=int)
+    counts = []
+    for part in (number[: len(left)], number[len(left) :]):
+        per_key = np.bincount(part[part >= 0], minlength=number.max() + 1)
+        # The extra last element is what number -1 selects.
+        counts.append(np.append(per_key, 0)[number])
+    return counts[0], counts[1]
 
 
-def _count_matches(key: pd.DataFrame, other: pd.DataFrame, is_null: pd.Series) -> pd.Series:
-    """Count the rows of ``other`` that match each row of ``key``."""
-    names = list(key.columns)
-    counts = other.groupby(names, observed=True).size().rename("_n_matches").reset_index()
-    matches = key.merge(counts, on=names, how="left")["_n_matches"]
-    # pandas joins null to null, but a missing key is not a match.
-    return matches.fillna(0).astype(int).mask(is_null, 0)
-
-
-def _repeated_keys(code: str, key: pd.DataFrame, is_null: pd.Series, allowed: bool) -> dict:
+def _repeated_keys(code: str, n_rows: np.ndarray, allowed: bool) -> dict:
     """Count records whose key repeats although the relationship forbids it."""
     if allowed:
         return skipped(code, "repeats are expected in this relationship")
-    repeated = pd.Series(key.duplicated(keep=False).to_numpy()) & ~is_null
-    return finding(code, int(repeated.sum()), len(key))
+    return finding(code, int((n_rows > 1).sum()), len(n_rows))
 
 
 def _require_same_kind(left: pd.DataFrame, right: pd.DataFrame) -> None:
-    """Reject keys that can never match because only one side is numeric."""
+    """Reject keys that can never match because their types differ."""
     for name in left.columns:
-        kinds = [pd.api.types.is_numeric_dtype(table[name].dtype) for table in (left, right)]
-        if kinds[0] != kinds[1]:
-            raise InvalidInputError(
-                f"{name!r} is numeric in one table only; read codes as text in both"
-            )
+        types = [
+            dtype.categories.dtype if isinstance(dtype, pd.CategoricalDtype) else dtype
+            for dtype in (left[name].dtype, right[name].dtype)
+        ]
+        for is_kind in (pd.api.types.is_numeric_dtype, pd.api.types.is_datetime64_any_dtype):
+            if is_kind(types[0]) != is_kind(types[1]):
+                raise InvalidInputError(
+                    f"{name!r} has type {left[name].dtype} in left but {right[name].dtype} in "
+                    "right; read codes as text in both"
+                )

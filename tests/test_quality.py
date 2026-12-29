@@ -20,7 +20,7 @@ def make_records(n=100):
 KEY = ["document", "line"]
 
 
-def test_clean_affected_pass():
+def test_clean_records_pass():
     validate_record_key(make_records(), KEY)
     summary = summarize_duplicates(make_records(), KEY, target="y")
     assert summary["status"].tolist() == ["ok"] * 4

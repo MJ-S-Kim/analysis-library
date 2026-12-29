@@ -39,7 +39,8 @@ def check_records(
         time: Datetime column.
         target: Numeric column.
         by: Columns that separate records of a different scale, such as
-            product. Extreme values are then judged within each group.
+            product. Extreme values are then judged within each group. Without
+            it, a wrong unit in a small product can hide among larger ones.
         expected_start: First valid day.
         expected_end: Last valid day, included entirely.
         outlier_factor: Number of interquartile ranges beyond the quartiles at
@@ -54,7 +55,8 @@ def check_records(
 
     Returns:
         Result table described in the module README, with codes ``Q301`` to
-        ``Q308``.
+        ``Q308``. When a group's quartiles coincide, ``Q306`` reports how
+        many values differ from that common value in its ``note``.
 
     Raises:
         InvalidInputError: If the table is empty, columns are missing or have a
@@ -89,15 +91,22 @@ def check_records(
     rows = [_records_finding("Q301", day.isna(), value, time)]
     if outside is None:
         rows.append(skipped("Q302", "no expected_start or expected_end given"))
+    elif day.isna().all():
+        rows.append(skipped("Q302", "no dates"))
     else:
         rows.append(_records_finding("Q302", outside, value, time))
         # Wrong dates would add months without records and distort the checks below.
         day = day.mask(outside)
+    rows.append(_records_finding("Q303", value.isna(), value, target))
+    if value.isna().all():
+        rows += [skipped(code, "no target values") for code in ("Q304", "Q305", "Q306")]
+    else:
+        rows += [
+            _records_finding("Q304", value < 0, value, target),
+            _records_finding("Q305", value == 0, value, target),
+            _extreme_values(value, records[by], outlier_factor, target),
+        ]
     rows += [
-        _records_finding("Q303", value.isna(), value, target),
-        _records_finding("Q304", value < 0, value, target),
-        _records_finding("Q305", value == 0, value, target),
-        _records_finding("Q306", _extreme(value, records[by], outlier_factor), value, target),
         _busy_days(day, value, busy_day_factor, time),
         _changed_months(day, value, month_change_factor, time),
     ]
@@ -133,8 +142,10 @@ def _as_day(bound: date | str, day: pd.Series) -> pd.Timestamp:
     return stamp.tz_localize(day.dt.tz) if stamp.tz is None else stamp
 
 
-def _extreme(value: pd.Series, groups: pd.DataFrame, factor: float) -> pd.Series:
-    """Mark values far outside the quartiles on a logarithmic scale."""
+def _extreme_values(value: pd.Series, groups: pd.DataFrame, factor: float, column: str) -> dict:
+    """Count values far outside the quartiles on a logarithmic scale."""
+    if not value.any():
+        return skipped("Q306", "no nonzero target values")
     # Infinite values have no place in the quartiles but are extreme by definition.
     size = np.log(value.abs().where((value != 0) & np.isfinite(value)))
     if groups.columns.empty:
@@ -144,9 +155,21 @@ def _extreme(value: pd.Series, groups: pd.DataFrame, factor: float) -> pd.Series
         grouped = size.groupby(keys, observed=True, dropna=False)
         lower, upper = grouped.transform("quantile", 0.25), grouped.transform("quantile", 0.75)
     spread = upper - lower
-    # With identical quartiles, every other value would be extreme.
     far = (size < lower - factor * spread) | (size > upper + factor * spread)
-    return (far & (spread > 0)) | np.isinf(value)
+    extreme = (far & (spread > 0)) | np.isinf(value)
+    # With identical quartiles, every other value would be extreme.
+    n_unjudged = int((far & (spread == 0)).sum())
+    note = f"{n_unjudged} records not judged, most values in their group are identical"
+    if n_unjudged and not extreme.any():
+        return skipped("Q306", note)
+    return finding(
+        "Q306",
+        int(extreme.sum()),
+        len(value),
+        column=column,
+        target_share=share_of(value, extreme),
+        note=note if n_unjudged else "",
+    )
 
 
 def _busy_days(day: pd.Series, value: pd.Series, factor: float, column: str) -> dict:
@@ -154,6 +177,8 @@ def _busy_days(day: pd.Series, value: pd.Series, factor: float, column: str) -> 
     counts = day.value_counts()
     if counts.empty:
         return skipped("Q307", "no valid dates")
+    if len(counts) == 1:
+        return skipped("Q307", "only one active day")
     busy = counts.index[counts > factor * counts.median()]
     return finding(
         "Q307",
@@ -174,6 +199,8 @@ def _changed_months(day: pd.Series, value: pd.Series, factor: float, column: str
     inner = counts.reindex(range(int(month.min()) + 1, int(month.max())), fill_value=0)
     if len(inner) < 2:
         return skipped("Q308", "needs at least four months")
+    if not inner.any():
+        return skipped("Q308", "no records between the first and last months")
     before = inner.shift()
     changed = inner.index[(inner > factor * before) | (inner * factor < before)]
     return finding(
