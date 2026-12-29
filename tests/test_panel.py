@@ -9,9 +9,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from shipcast import InvalidInputError, PanelSchema
-from shipcast.backtest import naive, run_backtest
-from shipcast.panel import build_panel
+from analysis_library import InvalidInputError, PanelSchema
+from analysis_library.backtest import naive, run_backtest
+from analysis_library.panel import build_panel
 
 TEMPLATE = Path(__file__).parents[1] / "templates" / "site"
 

@@ -1,7 +1,7 @@
 Exploratory analysis
 ====================
 
-.. currentmodule:: shipcast.eda
+.. currentmodule:: analysis_library.eda
 
 Running everything
 ------------------
@@ -62,5 +62,5 @@ Plans and drivers
 Charts
 ------
 
-.. automodule:: shipcast.eda.plots
+.. automodule:: analysis_library.eda.plots
    :members:

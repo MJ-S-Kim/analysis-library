@@ -12,9 +12,9 @@ import tomllib
 import pandas as pd
 from loader import CONFIG, load
 
-from shipcast import PanelSchema
-from shipcast.panel import build_panel
-from shipcast.quality import summarize_duplicates, validate_record_key
+from analysis_library import PanelSchema
+from analysis_library.panel import build_panel
+from analysis_library.quality import summarize_duplicates, validate_record_key
 
 
 def main() -> None:

@@ -1,17 +1,17 @@
 ---
 name: designing-analysis-packages
-description: shipcast에 새 모듈·공개 API·의존성을 추가하거나 구조를 바꿀 때, 코드를 shipcast에 둘지 회사 전용 폴더에 둘지 정할 때 사용.
+description: analysis-library에 새 모듈·공개 API·의존성을 추가하거나 구조를 바꿀 때, 코드를 analysis-library에 둘지 회사 전용 폴더에 둘지 정할 때 사용.
 ---
 
 # 분석 패키지 설계
 
-개발 기준은 `CLAUDE.md`, 수준의 기준은 `src/shipcast/backtest/`다. 여기서는 순서만 정한다.
+개발 기준은 `CLAUDE.md`, 수준의 기준은 `src/analysis_library/backtest/`다. 여기서는 순서만 정한다.
 
 ## 1. 있는 것부터 확인
 관련 코드와 테스트를 실제로 읽는다. 기존 함수로 되면 새로 만들지 않는다.
 
 ## 2. 둘 곳 정하기
-| shipcast (공개) | 회사 전용 폴더 (비공개) |
+| analysis-library (공개) | 회사 전용 폴더 (비공개) |
 |---|---|
 | 어느 회사 데이터에도 쓸 수 있는 분할·지표·피처 변환·모델 래퍼 | 원본 로더, 컬럼 매핑, 업무 규칙, 실제 설정, 실데이터 노트북 |
 

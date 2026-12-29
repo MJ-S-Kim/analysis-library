@@ -11,9 +11,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from shipcast import PanelSchema
-from shipcast.eda import EdaSettings, classify_demand, run_eda, write_report
-from shipcast.panel import build_panel
+from analysis_library import PanelSchema
+from analysis_library.eda import EdaSettings, classify_demand, run_eda, write_report
+from analysis_library.panel import build_panel
 
 ROOT = Path(__file__).parents[1]
 CONFIG = ROOT / "config" / "example_eda_synthetic.toml"

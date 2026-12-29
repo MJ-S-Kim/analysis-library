@@ -2,8 +2,8 @@
 
 from importlib.metadata import version as package_version
 
-project = "shipcast"
-release = package_version("shipcast")
+project = "analysis-library"
+release = package_version("analysis-library")
 
 extensions = [
     "sphinx.ext.autodoc",

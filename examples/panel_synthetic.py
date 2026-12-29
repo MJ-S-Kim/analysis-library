@@ -8,8 +8,8 @@ from dataclasses import replace
 
 from quality_synthetic import CONFIG, make_clean_records
 
-from shipcast import PanelSchema
-from shipcast.panel import build_panel
+from analysis_library import PanelSchema
+from analysis_library.panel import build_panel
 
 
 def main() -> None:

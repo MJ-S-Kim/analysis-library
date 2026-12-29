@@ -1,7 +1,7 @@
 Quality
 =======
 
-.. currentmodule:: shipcast.quality
+.. currentmodule:: analysis_library.quality
 
 Record keys and duplicates
 --------------------------

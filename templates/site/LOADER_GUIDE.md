@@ -1,17 +1,17 @@
 # 로더 작성 가이드
 
-실데이터를 읽어 `shipcast`가 쓸 수 있는 표 하나로 만드는 절차입니다. 사람과 AI 도구가 함께 봅니다.
+실데이터를 읽어 `analysis_library`가 쓸 수 있는 표 하나로 만드는 절차입니다. 사람과 AI 도구가 함께 봅니다.
 
 ## 0. 시작하기
-이 폴더를 클론 폴더 **밖**으로 복사한 뒤 복사본에서 작업합니다. `shipcast` 저장소는 공개이므로 실제 컬럼명, 경로, 데이터를 이 안에 적지 않습니다. 구현 단계별 주의점은 `loader.py`와 `config.toml`의 주석에도 있으니, 채운 뒤에도 지우지 않습니다.
+이 폴더를 클론 폴더 **밖**으로 복사한 뒤 복사본에서 작업합니다. `analysis-library` 저장소는 공개이므로 실제 컬럼명, 경로, 데이터를 이 안에 적지 않습니다. 구현 단계별 주의점은 `loader.py`와 `config.toml`의 주석에도 있으니, 채운 뒤에도 지우지 않습니다.
 
 ```
 작업 폴더/
-  shipcast/         클론한 저장소 (수정하지 않음)
-  shipcast-work/    이 폴더의 복사본 (여기서 작업)
+  analysis-library/  클론한 저장소 (수정하지 않음)
+  analysis-work/     이 폴더의 복사본 (여기서 작업)
 ```
 
-명령은 모두 `shipcast-work` 폴더에서 실행합니다. 아래 명령은 Windows 기준입니다. 클론 폴더 이름이 다르면 `shipcast` 부분을 바꾸고, Windows 외에서는 `.venv/Scripts/python.exe`를 `.venv/bin/python`으로 바꿉니다.
+명령은 모두 `analysis-work` 폴더에서 실행합니다. 아래 명령은 Windows 기준입니다. 클론 폴더 이름이 다르면 `analysis-library` 부분을 바꾸고, Windows 외에서는 `.venv/Scripts/python.exe`를 `.venv/bin/python`으로 바꿉니다.
 
 | 파일 | 할 일 |
 |---|---|
@@ -46,13 +46,13 @@
 2. **행의 의미 확인**: 한 행이 무엇인지(주문, 품목, 선적 등), 아래 '고유 키 정하기'에 따라 원본마다 고유 키를 정합니다.
 3. **역할 지정**: `time`, `target`, `series` 후보와 근거를 제시하고 사용자가 고릅니다. 날짜나 수량 컬럼이 여러 개면 차이를 설명합니다. 집계 단위(`freq`)도 사용자가 정합니다.
 4. **이상한 값 보고**: 빈 값, 중복, 음수, 취소 표시, 섞인 단위를 건수로 보고합니다. `9999-12-31`처럼 빈 값 대신 넣은 날짜는 날짜 타입으로 변환하기 전에 셉니다. 중복은 2단계에서 확인한 원본 행의 키로 판단합니다. 처리 방법은 사용자가 정합니다.
-5. **구현과 추출**: 작은 기간으로 먼저 시험합니다. `../shipcast/.venv/Scripts/python.exe loader.py`로 `extract`를 실행해 결과를 저장합니다. 전체 기간으로 넓히거나 원본, 추출 설정, 추출 코드가 바뀌면 다시 실행합니다. `load`는 저장된 결과만 읽습니다.
+5. **구현과 추출**: 작은 기간으로 먼저 시험합니다. `../analysis-library/.venv/Scripts/python.exe loader.py`로 `extract`를 실행해 결과를 저장합니다. 전체 기간으로 넓히거나 원본, 추출 설정, 추출 코드가 바뀌면 다시 실행합니다. `load`는 저장된 결과만 읽습니다.
 6. **기록이 없는 기간의 뜻 확인**: 전체 기록의 첫 기간부터 마지막 기간까지 모든 계열에 같은 범위를 적용합니다. 신규 계열이 생기기 전이나 단종 후까지 포함해, 기록이 없는 기간을 모두 수요 0으로 봐도 되는지 사용자에게 묻습니다. 확인된 경우에만 `config.toml`의 `fill_value = 0` 주석을 풉니다.
-7. **검사**: `../shipcast/.venv/Scripts/python.exe check_loader.py`를 실행합니다. `freq`나 `fill_value`만 바꿨다면 추출을 반복할 필요 없이 이 단계부터 실행합니다.
-8. **품질 점검**: `config.toml`의 `[quality.panel]`에서 두 줄의 주석을 풀고 두 값 모두 집계 단위에 맞춰 1 이상의 정수로 바꿉니다. `[quality.records]`의 예상 기간과 그룹은 선택 사항입니다. `../shipcast/.venv/Scripts/python.exe check_quality.py`를 실행합니다.
-   - `ok`가 아닌 항목의 번호, 컬럼, 건수와 단위를 보고합니다. `note`가 있으면 함께 보고합니다. `skipped`는 확인하지 못했다는 뜻입니다. Q306은 `review`여도 판단을 보류한 행이 있을 수 있습니다. 번호의 뜻은 `../shipcast/src/shipcast/quality/README.md`에 있습니다.
+7. **검사**: `../analysis-library/.venv/Scripts/python.exe check_loader.py`를 실행합니다. `freq`나 `fill_value`만 바꿨다면 추출을 반복할 필요 없이 이 단계부터 실행합니다.
+8. **품질 점검**: `config.toml`의 `[quality.panel]`에서 두 줄의 주석을 풀고 두 값 모두 집계 단위에 맞춰 1 이상의 정수로 바꿉니다. `[quality.records]`의 예상 기간과 그룹은 선택 사항입니다. `../analysis-library/.venv/Scripts/python.exe check_quality.py`를 실행합니다.
+   - `ok`가 아닌 항목의 번호, 컬럼, 건수와 단위를 보고합니다. `note`가 있으면 함께 보고합니다. `skipped`는 확인하지 못했다는 뜻입니다. Q306은 `review`여도 판단을 보류한 행이 있을 수 있습니다. 번호의 뜻은 `../analysis-library/src/analysis_library/quality/README.md`에 있습니다.
    - Q401과 Q402는 빈 기간을 채우기 전의 패널로 점검합니다. 6단계에서 수요 0으로 확인해 `fill_value = 0`을 켠 기간은 계속 표시돼도 해결된 것으로 봅니다.
-9. **탐색 분석**: `config.toml`의 `[eda]`를 사용자와 정하고 `../shipcast/.venv/Scripts/python.exe -m pip install -e "../shipcast[stats,report]"`로 필요한 패키지를 설치한 뒤 `../shipcast/.venv/Scripts/python.exe run_eda.py`를 실행합니다. `eda_output`에 엑셀, 그래프, 요약 md가 생깁니다. 건너뛴 분석이 있으면 이유와 함께 보고합니다.
+9. **탐색 분석**: `config.toml`의 `[eda]`를 사용자와 정하고 `../analysis-library/.venv/Scripts/python.exe -m pip install -e "../analysis-library[stats,report]"`로 필요한 패키지를 설치한 뒤 `../analysis-library/.venv/Scripts/python.exe run_eda.py`를 실행합니다. `eda_output`에 엑셀, 그래프, 요약 md가 생깁니다. 건너뛴 분석이 있으면 이유와 함께 보고합니다.
 
 ### 고유 키 정하기
 고유 키가 없으면 다음 단계로 넘어가지 않습니다. 같은 날짜, 품목, 수량의 행이 두 번 나왔을 때 두 번 일어난 거래인지 두 번 기록된 것인지는 키로만 구분할 수 있습니다.
@@ -76,15 +76,15 @@
 
 ## 3. 원본이 여러 개일 때
 1. 연결 키와 관계를 먼저 확인합니다. N:M이면 멈추고 원본 행 단위를 유지할 방법을 사용자와 정합니다. `check_join`은 N:M을 지원하지 않으며 `validate="many_to_many"`는 중복을 검사하지 않습니다.
-2. 양쪽 키의 타입을 맞춥니다. 긴 문서 번호는 양쪽 모두 처음부터 문자열로 읽습니다. 1:1, N:1, 1:N은 각각 `one_to_one`, `many_to_one`, `one_to_many`를 `shipcast.quality.check_join`의 `relationship`과 `merge`의 `validate`에 지정합니다. 연결 전에 점검 결과를 보고합니다. `check_join`과 달리 pandas는 결측 키끼리도 연결하므로 Q601·Q602부터 해결합니다.
+2. 양쪽 키의 타입을 맞춥니다. 긴 문서 번호는 양쪽 모두 처음부터 문자열로 읽습니다. 1:1, N:1, 1:N은 각각 `one_to_one`, `many_to_one`, `one_to_many`를 `analysis_library.quality.check_join`의 `relationship`과 `merge`의 `validate`에 지정합니다. 연결 전에 점검 결과를 보고합니다. `check_join`과 달리 pandas는 결측 키끼리도 연결하므로 Q601·Q602부터 해결합니다.
 3. 연결 전후의 행 수와 `target` 합계를 비교합니다. 1:N으로 연결하면 수량이 중복 합산될 수 있습니다. 원본별 키는 `[source]`에 두고, 연결한 결과는 저장 전에 `[records]`의 `key`로 다시 검사합니다. 원본 한 행이 여러 행으로 늘어나면 멈추고 사용자에게 알립니다.
 4. 연결되지 않은 행은 버리지 말고 건수와 수량 비중을 보고합니다.
 
-계획은 별도로 보관하고 사용 전에 `shipcast.quality.check_versions` 결과를 보고합니다. 계획 키에는 대상 기간을 넣고 발행 시점은 뺍니다. 발행 시점 기록이 없으면 예측에 쓰기 전에 사용자에게 알립니다.
+계획은 별도로 보관하고 사용 전에 `analysis_library.quality.check_versions` 결과를 보고합니다. 계획 키에는 대상 기간을 넣고 발행 시점은 뺍니다. 발행 시점 기록이 없으면 예측에 쓰기 전에 사용자에게 알립니다.
 
 ## 4. 원본이 클 때
 - 전체를 한 번에 읽지 않습니다. DB라면 쿼리에서 컬럼과 기간을 줄이고, 파일이라면 나눠 읽습니다.
-- 중간 저장은 Parquet을 권장합니다. 타입이 유지되고 필요한 컬럼만 읽을 수 있습니다. `../shipcast/.venv/Scripts/python.exe -m pip install -e "../shipcast[parquet]"`로 설치합니다.
+- 중간 저장은 Parquet을 권장합니다. 타입이 유지되고 필요한 컬럼만 읽을 수 있습니다. `../analysis-library/.venv/Scripts/python.exe -m pip install -e "../analysis-library[parquet]"`로 설치합니다.
 - 저장할 때는 **원본의 행 단위와 고유 키를 유지합니다.** 크면 쓰지 않는 컬럼부터 줄이고, 그래도 크면 집계하지 말고 어떻게 나눌지 사용자와 정합니다.
 - 집계하면 중복과 음수가 합계에 묻힙니다. **2절 4단계의 이상한 값 확인은 집계 전에** 합니다.
 
@@ -92,7 +92,7 @@
 아래는 원본 하나를 읽는 `extract(config)`의 예입니다. `read_parts()`는 호출할 때마다 같은 원본과 기간을 처음부터 읽도록 작성합니다. 한 번 다 읽은 CSV 리더는 재사용할 수 없습니다. 모든 조각에 같은 컬럼 타입과 결측 처리 규칙을 적용하고, 식별 코드는 앞자리 0이 사라지지 않게 처음부터 문자열로 읽습니다.
 
 ```python
-from shipcast.quality import summarize_duplicates, validate_record_key
+from analysis_library.quality import summarize_duplicates, validate_record_key
 
 key = config["records"]["key"]
 target = config["schema"]["target"]
@@ -131,7 +131,7 @@ print(summary.loc["Q101":"Q103", "n_affected"])
 - `check_loader.py`와 `check_quality.py`의 출력이나 실데이터를 외부로 보내기. 실제 수치가 들어 있습니다.
 - 경로, 접속 정보, 컬럼명, 코드값을 `loader.py`에 직접 쓰기. 비밀번호는 `config.toml`에도 쓰지 않고 환경 변수로 받습니다.
 - 나중에 수정된 값을 당시 값처럼 쓰기. 계획은 **발행 시점 컬럼을 남기고 실적과 따로 보관합니다.** 계획의 여러 버전을 한 실적에 연결하면 수량이 중복됩니다.
-- `shipcast` 폴더의 코드를 고치기. 필요하면 증상을 기록해 사용자에게 알립니다.
+- `analysis-library` 폴더의 코드를 고치기. 필요하면 증상을 기록해 사용자에게 알립니다.
 
 ## 6. 완료 기준
 - [ ] `check_loader.py`가 `OK`로 끝난다

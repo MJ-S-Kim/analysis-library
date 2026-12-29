@@ -1,6 +1,6 @@
-# shipcast
+# analysis-library
 
-여러 품목·고객군의 수요나 출하량을 예측할 때, **미래 정보가 새지 않게** 모델을 비교하는 파이썬 패키지입니다.
+데이터 품질 점검부터 탐색 분석, 예측 모델 비교까지 **어느 분석 프로젝트에서나** 쓰는 파이썬 패키지입니다. 컬럼 이름을 정해 두지 않고 역할(시간, 값, 구분 기준)로 받으므로 데이터에 맞춰 코드를 고칠 필요가 없습니다.
 
 - 데이터 품질 점검: 고유 키, 결측과 표기, 날짜와 수량, 표 연결, 계획 버전, 패널
 - 탐색 분석: 추세·계절성, 월말 집중, 희소성, 쏠림, 계획 오차를 엑셀·그래프·요약 md로 출력
@@ -20,7 +20,7 @@ pip install -e ".[dev]"   # 개발용
 
 ## 사용 예
 ```python
-from shipcast.backtest import PanelSchema, naive, run_backtest, score, seasonal_naive
+from analysis_library.backtest import PanelSchema, naive, run_backtest, score, seasonal_naive
 
 schema = PanelSchema(time="month", target="shipped", series=("product",), freq="MS")
 predictions = run_backtest(
@@ -36,9 +36,9 @@ print(score(predictions, by=["lead"]))
 
 | 모듈 | 하는 일 | 예시 | 방법과 가정 |
 |---|---|---|---|
-| `quality` | 데이터 품질 점검 | [`quality_synthetic.py`](examples/quality_synthetic.py) | [README](src/shipcast/quality/README.md) |
-| `panel` | 일·주·월 집계 | [`panel_synthetic.py`](examples/panel_synthetic.py) | [README](src/shipcast/panel/README.md) |
-| `eda` | 탐색 분석과 보고서 출력 | [`eda_synthetic.py`](examples/eda_synthetic.py) | [README](src/shipcast/eda/README.md) |
-| `backtest` | 모델 비교 | [`backtest_synthetic.py`](examples/backtest_synthetic.py) | [README](src/shipcast/backtest/README.md) |
+| `quality` | 데이터 품질 점검 | [`quality_synthetic.py`](examples/quality_synthetic.py) | [README](src/analysis_library/quality/README.md) |
+| `panel` | 일·주·월 집계 | [`panel_synthetic.py`](examples/panel_synthetic.py) | [README](src/analysis_library/panel/README.md) |
+| `eda` | 탐색 분석과 보고서 출력 | [`eda_synthetic.py`](examples/eda_synthetic.py) | [README](src/analysis_library/eda/README.md) |
+| `backtest` | 모델 비교 | [`backtest_synthetic.py`](examples/backtest_synthetic.py) | [README](src/analysis_library/backtest/README.md) |
 
 저장소의 데이터는 모두 가상(synthetic)입니다.

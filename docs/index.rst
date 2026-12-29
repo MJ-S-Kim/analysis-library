@@ -1,7 +1,7 @@
-shipcast
-========
+analysis-library
+================
 
-Preparation and leakage-aware evaluation of panel demand forecasts.
+Data quality checks, exploratory analysis and leakage-aware forecast evaluation.
 
 .. toctree::
    :maxdepth: 2

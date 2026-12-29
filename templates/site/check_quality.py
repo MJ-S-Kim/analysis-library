@@ -11,9 +11,9 @@ import tomllib
 import pandas as pd
 from loader import CONFIG, load
 
-from shipcast import PanelSchema
-from shipcast.panel import build_panel
-from shipcast.quality import check_columns, check_panel, check_records, summarize_duplicates
+from analysis_library import PanelSchema
+from analysis_library.panel import build_panel
+from analysis_library.quality import check_columns, check_panel, check_records, summarize_duplicates
 
 
 def main() -> None:

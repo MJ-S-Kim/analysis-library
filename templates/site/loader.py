@@ -1,9 +1,9 @@
 """Site-specific loader. Copy this folder outside the repository, then implement it.
 
 Read LOADER_GUIDE.md first. Only this file and config.toml know what the source
-looks like; the shipcast package never does.
+looks like; the analysis_library package never does.
 
-The shipcast repository is public. Never put real column names, paths or data in
+The analysis-library repository is public. Never put real column names, paths or data in
 the copy that lives inside it.
 """
 
@@ -42,14 +42,14 @@ def extract(config: dict) -> None:
     #   misses those that span two. Several legitimate events can share the same series
     #   and date, so only a key from the source can tell them from duplicates.
     # - Required for every source: collect its key columns from all parts and call
-    #   shipcast.quality.validate_record_key(). Let the error stop extraction. For null
+    #   analysis_library.quality.validate_record_key(). Let the error stop extraction. For null
     #   or shared keys, follow section 4 of LOADER_GUIDE.md to report Q101-Q103 counts
     #   separately. The user decides which records to remove.
     # - Never number the rows to obtain a key. It always passes and hides duplicates.
 
     # Step 3. Join other tables, if there are any.
-    # - Run shipcast.quality.check_join() before each join and report the result.
-    # - Check plans with shipcast.quality.check_versions() before using them.
+    # - Run analysis_library.quality.check_join() before each join and report the result.
+    # - Check plans with analysis_library.quality.check_versions() before using them.
     # - Set validate= to the expected relationship in every merge. "many_to_many"
     #   skips uniqueness checks. Check for null keys first because pandas matches them.
     # - A one-to-many match repeats the quantity on the one side. This inflates

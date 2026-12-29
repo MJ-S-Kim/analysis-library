@@ -8,8 +8,8 @@ import openpyxl
 import pandas as pd
 import pytest
 
-from shipcast import InsufficientHistoryError, InvalidInputError, PanelSchema
-from shipcast.eda import (
+from analysis_library import InsufficientHistoryError, InvalidInputError, PanelSchema
+from analysis_library.eda import (
     EdaSettings,
     autocorrelation,
     classify_demand,
@@ -29,7 +29,7 @@ from shipcast.eda import (
     total_by_period,
     write_report,
 )
-from shipcast.panel import build_panel
+from analysis_library.panel import build_panel
 
 ROOT = Path(__file__).parents[1]
 MONTHLY = PanelSchema(time="date", target="y", series=("item",), freq="MS")
@@ -314,7 +314,9 @@ def test_analyses_that_cannot_run_are_explained():
     assert "24 periods" in result.skipped["decomposition"]
     assert "fill_value" in result.skipped["demand_types"]
     assert result.skipped["plan_error"] == "no plan given"
-    labels = tomllib.loads((ROOT / "src/shipcast/eda/labels.toml").read_text(encoding="utf-8"))
+    labels = tomllib.loads(
+        (ROOT / "src/analysis_library/eda/labels.toml").read_text(encoding="utf-8")
+    )
     assert set(result.tables) | set(result.skipped) == set(labels["analysis"])
 
 

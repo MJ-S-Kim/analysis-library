@@ -1,6 +1,6 @@
 Exceptions
 ==========
 
-.. automodule:: shipcast.exceptions
+.. automodule:: analysis_library.exceptions
    :members:
    :show-inheritance:

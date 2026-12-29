@@ -4,7 +4,7 @@ Run it from the copied folder, after check_quality.py, with the Python interpret
 in LOADER_GUIDE.md. Fill in [eda] in config.toml first.
 
 The files contain figures from the real data. Do not send them outside or to an
-external AI service, and do not copy them into the shipcast repository.
+external AI service, and do not copy them into the analysis-library repository.
 """
 
 import tomllib
@@ -12,8 +12,8 @@ import tomllib
 import pandas as pd
 from loader import CONFIG, load
 
-from shipcast import PanelSchema
-from shipcast.eda import EdaSettings, run_eda, write_report
+from analysis_library import PanelSchema
+from analysis_library.eda import EdaSettings, run_eda, write_report
 
 
 def load_companions(config: dict) -> dict:
@@ -23,7 +23,7 @@ def load_companions(config: dict) -> dict:
     The table has one row per series and period, stamped with the first day of the period.
 
     - Use the plan version known when the forecast is due, chosen with
-      shipcast.backtest.select_snapshot(). The final version may include information
+      analysis_library.backtest.select_snapshot(). The final version may include information
       unavailable at the forecast date.
     - Drivers are summed over all series, so they must be quantities that add up.
       Never sum stock levels over time to reach a coarser frequency.

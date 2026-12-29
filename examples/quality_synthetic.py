@@ -10,9 +10,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from shipcast import InvalidInputError, PanelSchema
-from shipcast.panel import build_panel
-from shipcast.quality import (
+from analysis_library import InvalidInputError, PanelSchema
+from analysis_library.panel import build_panel
+from analysis_library.quality import (
     check_columns,
     check_join,
     check_panel,

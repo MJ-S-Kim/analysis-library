@@ -2,8 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from shipcast import InvalidInputError
-from shipcast.quality import summarize_duplicates, validate_record_key
+from analysis_library import InvalidInputError
+from analysis_library.quality import summarize_duplicates, validate_record_key
 
 
 def make_records(n=100):

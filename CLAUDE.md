@@ -1,10 +1,10 @@
-# shipcast 작업 지침
+# analysis-library 작업 지침
 
-출하·수요 예측 모델을 만들고 평가하는 파이썬 패키지. 이 파일만 읽고도 환경 준비부터 개발까지 진행할 수 있게 쓴다. 한국어로 답한다.
+데이터 품질 점검, 탐색 분석, 예측 모델 개발과 평가에 쓰는 범용 파이썬 패키지. 특정 회사나 프로젝트에만 맞는 코드는 넣지 않는다. 이 파일만 읽고도 환경 준비부터 개발까지 진행할 수 있게 쓴다. 한국어로 답한다.
 
 ## 가장 중요한 규칙: 이 저장소는 공개다
 - 다음은 이 저장소에 **커밋하지 않는다**: 실데이터(샘플·집계·그래프·노트북 출력 포함), 회사·고객·사내 시스템 이름, 실제 컬럼명과 업무 규칙, 사내 주소·계정.
-- 회사 전용 코드(데이터 로더, 컬럼 매핑, 실제 설정, 분석 노트북)는 클론 폴더 **밖**의 별도 폴더(예: `../shipcast-work/`)에 두고, 거기서 `shipcast`를 import한다. 의존 방향은 회사 전용 → shipcast 한쪽뿐이다.
+- 회사 전용 코드(데이터 로더, 컬럼 매핑, 실제 설정, 분석 노트북)는 클론 폴더 **밖**의 별도 폴더(예: `../analysis-work/`)에 두고, 거기서 `analysis_library`를 import한다. 의존 방향은 회사 전용 → analysis-library 한쪽뿐이다.
 - 회사 PC에서는 **받기(clone·pull)만 하고 push하지 않는다.** 클론 직후 push를 막아 둔다: `git remote set-url --push origin DISABLED`
 
 ## 처음 클론했을 때: 환경 준비
@@ -40,7 +40,7 @@
 
 ## 구조
 ```
-src/shipcast/        패키지 (backtest/ = 모범 모듈, panel/ = 기록 → 패널 집계, quality/ = 품질 점검, eda/ = 탐색 분석)
+src/analysis_library/        패키지 (backtest/ = 모범 모듈, panel/ = 기록 → 패널 집계, quality/ = 품질 점검, eda/ = 탐색 분석)
 templates/site/      로더 양식 (저장소 밖으로 복사해서 채움)
 tests/               pytest
 examples/            가상 데이터 사용 예
@@ -49,11 +49,11 @@ config/              예제 설정 (실제 설정은 저장소 밖)
 ```
 
 ## 개발 기준
-**`src/shipcast/backtest/`가 수준의 기준이다.** 새 모듈을 만들기 전에 이 폴더의 코드·README·`tests/test_backtest.py`를 먼저 읽고 같은 수준으로 만든다. 구조를 정할 때는 `designing-analysis-packages` 스킬을 쓴다.
+**`src/analysis_library/backtest/`가 수준의 기준이다.** 새 모듈을 만들기 전에 이 폴더의 코드·README·`tests/test_backtest.py`를 먼저 읽고 같은 수준으로 만든다. 구조를 정할 때는 `designing-analysis-packages` 스킬을 쓴다.
 
 - 검증된 라이브러리를 먼저 쓴다. 직접 구현하면 레퍼런스 구현과 비교하는 테스트를 넣는다(예: 분할은 scikit-learn `TimeSeriesSplit`과 비교).
 - 공개 함수·클래스에는 type hint와 docstring을 쓰고 `__all__`에 올린다. 내부용은 `_`로 시작한다. 새 공개 API는 `docs/`에도 추가한다.
-- 입력은 공개 API 경계에서만 검증하고 `shipcast.exceptions`의 예외로 실패시킨다.
+- 입력은 공개 API 경계에서만 검증하고 `analysis_library.exceptions`의 예외로 실패시킨다.
 - 바뀔 수 있는 값(컬럼명·지평·계절 길이·모델 파라미터·경로)은 코드에 박지 않고 인자나 설정 파일로 받는다.
 - 모듈마다 `README.md`에 방법·수식·가정·한계를 보고서에 인용할 수 있는 수준으로 쓴다.
 - 요청받지 않은 기능·추상화는 만들지 않는다. 쓰임이 하나뿐이면 베이스 클래스를 만들지 않는다.
@@ -75,7 +75,7 @@ config/              예제 설정 (실제 설정은 저장소 밖)
 ```
 ./.venv/Scripts/python.exe -m black .
 ./.venv/Scripts/python.exe -m ruff check .
-./.venv/Scripts/python.exe -m pytest --cov=shipcast
+./.venv/Scripts/python.exe -m pytest --cov=analysis_library
 ./.venv/Scripts/python.exe -m sphinx -W -b html docs docs/_build/html
 ```
 

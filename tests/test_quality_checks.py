@@ -8,9 +8,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from shipcast import InvalidInputError, PanelSchema
-from shipcast.backtest import select_snapshot
-from shipcast.quality import (
+from analysis_library import InvalidInputError, PanelSchema
+from analysis_library.backtest import select_snapshot
+from analysis_library.quality import (
     check_columns,
     check_join,
     check_panel,

@@ -1,7 +1,7 @@
 Backtest
 ========
 
-.. currentmodule:: shipcast.backtest
+.. currentmodule:: analysis_library.backtest
 
 Running a backtest
 ------------------
@@ -13,11 +13,11 @@ Running a backtest
 Describing plans and models
 ---------------------------
 
-The panel itself is described by :class:`shipcast.PanelSchema`.
+The panel itself is described by :class:`analysis_library.PanelSchema`.
 
 .. autoclass:: PlanSource
 
-.. autodata:: shipcast.backtest.schema.Forecaster
+.. autodata:: analysis_library.backtest.schema.Forecaster
    :no-value:
 
 Baselines

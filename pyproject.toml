@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "shipcast"
-version = "0.1.0"
-description = "Preparation and leakage-aware evaluation of panel demand forecasts"
+name = "analysis-library"
+version = "0.2.0"
+description = "Data quality checks, exploratory analysis and leakage-aware forecast evaluation"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -20,18 +20,18 @@ stats = ["statsmodels>=0.14.2,<1"]
 prophet = ["prophet>=1.1.5,<2"]
 # Used only by site-specific loaders to store extracted data.
 parquet = ["pyarrow>=15,<28"]
-# Charts and Excel output of shipcast.eda.
+# Charts and Excel output of analysis_library.eda.
 report = ["matplotlib>=3.8,<4", "openpyxl>=3.1,<4"]
-models = ["shipcast[ml,stats,prophet]"]
+models = ["analysis-library[ml,stats,prophet]"]
 test = ["pytest>=8,<10", "pytest-cov>=5,<8", "scikit-learn>=1.4,<2"]
 docs = ["sphinx>=8,<10", "sphinx-rtd-theme>=3,<4"]
-dev = ["shipcast[test,docs,stats,report]", "ruff>=0.6,<1", "black>=24"]
+dev = ["analysis-library[test,docs,stats,report]", "ruff>=0.6,<1", "black>=24"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-"shipcast.eda" = ["labels.toml"]
+"analysis_library.eda" = ["labels.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src"]

@@ -1,7 +1,7 @@
 Panel
 =====
 
-.. currentmodule:: shipcast
+.. currentmodule:: analysis_library
 
 Describing the data
 -------------------
@@ -9,7 +9,7 @@ Describing the data
 .. autoclass:: PanelSchema
    :members: keys
 
-.. currentmodule:: shipcast.panel
+.. currentmodule:: analysis_library.panel
 
 Building a panel
 ----------------
