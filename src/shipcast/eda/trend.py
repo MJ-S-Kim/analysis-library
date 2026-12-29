@@ -154,11 +154,11 @@ def seasonal_strength_limit(
 ) -> float:
     """Return the 95th percentile of seasonal strength after shuffling.
 
-    Three years of pure noise easily give a strength of 0.4. The series without
-    its trend is therefore shuffled, which removes any seasonality, and decomposed
-    again many times.
+    With three years of monthly noise, STL can give an annual seasonal strength
+    of 0.4. To see how much apparent seasonality can arise by chance, shuffle
+    the detrended series repeatedly and fit STL to each permutation.
 
-    The limit is a reference, not a significance test. Shuffling also removes the
+    The limit is a reference, not a significance test. Shuffling also disrupts
     dependence between neighboring periods, so a series without seasonality can
     exceed it in more than 5% of cases. With few seasons, a weak but real pattern
     may stay below it.
@@ -238,10 +238,10 @@ def find_level_shifts(
     """Find periods at which the typical total differs before and after.
 
     The median of the ``window`` periods from each point on is compared with the
-    median of the ``window`` periods before it. This is a rule to find points
-    worth checking, not a test. Steady growth can also trigger it, the selected
-    period can differ from the actual onset, and a change without a full window on
-    both sides cannot be judged.
+    median of the ``window`` periods before it. Both windows must be complete,
+    and fitting separate medians must reduce the sum of absolute deviations.
+    This is a rule to find points worth checking, not a test. Steady growth
+    can also trigger it, and the selected period can differ from the actual onset.
 
     Args:
         panel: One row per series and period.

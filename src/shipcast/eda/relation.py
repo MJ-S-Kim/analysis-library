@@ -31,8 +31,8 @@ def lagged_correlation(
         driver: Numeric column that may lead the target. Its sum over all series
             is used, so it must be a quantity that can be added up.
         max_lag: Largest shift in periods, in both directions.
-        difference: Compare changes instead of levels. Two series that merely
-            grow together are highly correlated in levels at every lag.
+        difference: Compare changes instead of levels. A shared trend alone
+            can produce high correlations in levels at several lags.
 
     Returns:
         One row per lag with ``correlation``, ``limit``, ``exceeds_limit`` and

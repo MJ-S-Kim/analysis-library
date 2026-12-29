@@ -339,7 +339,7 @@ def _groups(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSettings) -> 
 
 
 def _calendar(freq: str, settings: EdaSettings) -> dict[str, Any]:
-    """Return the working days for daily data, or no series could be frequent by day."""
+    """Exclude idle days off from the interval between demands in daily panels."""
     if pd.tseries.frequencies.to_offset(freq) != pd.offsets.Day():
         return {}
     return {"weekmask": settings.weekmask, "holidays": settings.holidays}
