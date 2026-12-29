@@ -45,7 +45,8 @@ def extract(config: dict) -> None:
     # Step 3. Join other tables, if there are any.
     # - Set validate= to the expected relationship in every merge. "many_to_many"
     #   skips uniqueness checks. Check for null keys first because pandas matches them.
-    # - An unexpected one-to-many match repeats the target, so the total grows.
+    # - A one-to-many match repeats the quantity on the one side. This inflates
+    #   the total for positive quantities and reduces it for negative returns.
     # - Keep versioned plans in their own table with their publication times. Joining
     #   every revision to a shipment repeats its quantity, and without the publication
     #   time a later revision leaks future information into the forecast.

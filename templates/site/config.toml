@@ -22,8 +22,8 @@ time = "TODO"
 target = "TODO"
 
 # A list, even for one column. Choose the columns that identify what to forecast.
-# The more finely they split the data, the more periods without demand each series has.
-# At the extreme, a transaction ID would create a separate series for every row.
+# Finer splits can leave each series with more periods without records.
+# At the extreme, an ID unique to each row creates a separate series for every row.
 series = ["TODO"]
 
 # Period to aggregate to: "D" for days, "W-MON" for weeks from Monday, "MS" for months.
