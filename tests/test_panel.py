@@ -72,12 +72,29 @@ def test_fill_adds_only_existing_series():
     assert set(zip(panel["item"], panel["site"], strict=True)) == {("a", "x"), ("b", "y")}
 
 
+def test_filled_positions_match_a_join_on_observed_series_and_periods():
+    records = make_records(n=100)
+    records["item"] = pd.Categorical(records["item"], categories=["b", "a", "unused"])
+    records["site"] = (records["y"] % 3).astype("Int64")
+    schema = make_schema("W-MON", series=("item", "site"))
+    observed = build_panel(records, schema)
+    series = observed[list(schema.series)].drop_duplicates()
+    periods = pd.date_range(observed.date.min(), observed.date.max(), freq=schema.freq)
+    grid = series.merge(pd.DataFrame({"date": periods}), how="cross")
+    expected = grid.merge(observed, how="left", on=list(schema.keys)).fillna({"y": -1})
+    pd.testing.assert_frame_equal(
+        build_panel(records, schema, fill_value=-1), expected.astype({"y": "int64"})
+    )
+
+
 @pytest.mark.parametrize(
     ("dtype", "fill_value", "expected_dtype"),
     [
         ("int64", 0, "int64"),
         ("int64", 0.0, "int64"),
         ("int64", 0.5, "float64"),
+        ("int64", 2**53 + 1, "int64"),
+        ("int8", 0, "int8"),
         ("int8", 300, "int32"),
         ("uint64", 0, "uint64"),
         ("Int64", 0, "Int64"),
@@ -100,22 +117,64 @@ def test_filling_keeps_integers_too_large_for_floats():
     assert build_panel(records, make_schema(), fill_value=0)["y"].tolist() == [2**53 + 1, 0, 1]
 
 
-@pytest.mark.parametrize("fill_value", [np.nan, np.inf])
-def test_rejects_fill_value_that_is_not_finite(fill_value):
+@pytest.mark.parametrize(("dtype", "fill_value"), [("int64", 0.5), ("UInt64", -1)])
+def test_filling_does_not_round_large_totals(dtype, fill_value):
+    dates = pd.to_datetime(["2025-01-10", "2025-03-10"])
+    records = pd.DataFrame({"item": "a", "date": dates, "y": pd.array([2**53 + 1, 1], dtype=dtype)})
+    with pytest.raises(InvalidInputError, match="large integers"):
+        build_panel(records, make_schema(), fill_value=fill_value)
+
+    complete = records.iloc[:1]
+    pd.testing.assert_frame_equal(
+        build_panel(complete, make_schema(), fill_value=fill_value),
+        build_panel(complete, make_schema()),
+    )
+
+
+def test_float16_sum_can_exceed_the_range_of_the_input():
+    records = pd.DataFrame(
+        {"item": "a", "date": pd.Timestamp("2025-01-01"), "y": np.full(2, 40000, dtype="float16")}
+    )
+    assert build_panel(records, make_schema())["y"].tolist() == [80000]
+
+
+@pytest.mark.parametrize("fill_value", [np.nan, np.inf, "0", True])
+def test_fill_value_must_be_a_finite_number(fill_value):
     with pytest.raises(InvalidInputError):
         build_panel(make_records(), make_schema(), fill_value=fill_value)
 
 
 @pytest.mark.parametrize("freq", ["D", "W-MON", "MS"])
-def test_time_zone_is_kept_across_clock_changes(freq):
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+def test_time_zone_is_kept_across_clock_changes(freq, unit):
     # Berlin changes its clocks on 2025-03-30 and 2025-10-26.
     records = make_records()
+    records["date"] = records["date"].dt.as_unit(unit)
     local = records.assign(date=records["date"].dt.tz_localize("Europe/Berlin"))
     panel = build_panel(local, make_schema(freq), fill_value=0)
     assert str(panel["date"].dt.tz) == "Europe/Berlin"
+    assert panel["date"].dt.unit == unit
     panel["date"] = panel["date"].dt.tz_localize(None)
     expected = build_panel(records, make_schema(freq), fill_value=0)
     pd.testing.assert_frame_equal(panel, expected)
+
+
+def test_filling_dates_outside_nanosecond_range():
+    dates = np.array(["2500-01-10", "2500-03-10"], dtype="datetime64[us]")
+    records = pd.DataFrame({"item": "a", "date": dates, "y": [1, 2]})
+    panel = build_panel(records, make_schema(), fill_value=0)
+    assert panel["date"].dt.unit == "us"
+    assert panel["y"].tolist() == [1, 0, 2]
+
+
+def test_arrow_timestamps_and_nullable_integers():
+    pytest.importorskip("pyarrow")
+    records = pd.DataFrame(
+        {"item": "a", "date": pd.to_datetime(["2025-01-10", "2025-03-10"]), "y": [2**53 + 1, 2]}
+    ).convert_dtypes(dtype_backend="pyarrow")
+    panel = build_panel(records, make_schema(), fill_value=0)
+    assert panel["y"].tolist() == [2**53 + 1, 0, 2]
+    assert panel["date"].dt.month.tolist() == [1, 2, 3]
 
 
 def test_categorical_series_and_input_are_preserved():
@@ -133,7 +192,7 @@ def test_filled_panel_runs_in_backtest():
     assert len(result) == 2 * 6
 
 
-@pytest.mark.parametrize("freq", ["ME", "B", "2MS", "h", "nonsense"])
+@pytest.mark.parametrize("freq", ["ME", "B", "2MS", "h", "NONSENSE"])
 def test_rejects_frequencies_not_stamped_on_the_first_day(freq):
     with pytest.raises(InvalidInputError):
         build_panel(make_records(), make_schema(freq))
@@ -151,6 +210,7 @@ def test_rejects_frequencies_not_stamped_on_the_first_day(freq):
         lambda r: r.assign(y=np.inf),
         # 0/0 in a nullable column is NaN, not NA, in pandas 2.
         lambda r: r.assign(y=(r["y"] * 0).astype("Float64") / (r["y"] * 0).astype("Float64")),
+        lambda r: r.assign(item=(r["y"] * 0).astype("Float64") / (r["y"] * 0).astype("Float64")),
     ],
 )
 def test_rejects_records_that_would_lose_volume(break_records):
@@ -179,16 +239,24 @@ def test_copied_template_runs_once_it_is_filled_in(tmp_path):
     for role, column in {"time": '"date"', "target": '"y"', "series": '["item"]'}.items():
         todo = '["TODO"]' if role == "series" else '"TODO"'
         config = config.replace(f"{role} = {todo}", f"{role} = {column}")
-    config = config.replace("# fill_value = 0", "fill_value = 0")
+    config = config.replace('extracted = "TODO"', 'extracted = "records.csv"')
+    config = config.replace("# fill_value = 0", "fill_value = 1")
     (site / "config.toml").write_text(config, encoding="utf-8")
-    (site / "loader.py").write_text(
-        "import pandas as pd\n\n\ndef load(config):\n"
-        "    dates = pd.to_datetime(['2026-01-05', '2026-01-07'])\n"
-        "    return pd.DataFrame({'item': 'A', 'date': dates, 'y': [1, 2]})\n",
-        encoding="utf-8",
+    loader = (site / "loader.py").read_text(encoding="utf-8")
+    loader = loader.replace(
+        'raise NotImplementedError("Implement extract() by following LOADER_GUIDE.md")',
+        "dates = ['2026-01-05', '2026-01-07']\n"
+        "    records = pd.DataFrame({'item': 'A', 'date': dates, 'y': [1, 2]})\n"
+        "    records.to_csv(CONFIG.parent / config['paths']['extracted'], index=False)",
     )
-    result = subprocess.run(
-        [sys.executable, "check_loader.py"], cwd=site, capture_output=True, text=True
+    loader = loader.replace(
+        'raise NotImplementedError("Implement load() by following LOADER_GUIDE.md")',
+        "return pd.read_csv(CONFIG.parent / config['paths']['extracted'], parse_dates=['date'])",
     )
-    assert result.returncode == 0, result.stderr
+    (site / "loader.py").write_text(loader, encoding="utf-8")
+    for script in ("loader.py", "check_loader.py"):
+        result = subprocess.run([sys.executable, script], cwd=site, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
     assert "panel rows       : 3" in result.stdout
+    assert "loaded total     : 3" in result.stdout
+    assert "panel total      : 4" in result.stdout

@@ -15,8 +15,8 @@ CONFIG = Path(__file__).with_name("config.toml")
 def extract(config: dict) -> None:
     """Read the source, reduce it and save the result to ``config["paths"]["extracted"]``.
 
-    This is the slow step. Run it with ``python loader.py``, and only when the
-    source changes.
+    Run ``python loader.py`` after changing the source, extraction settings or
+    extraction logic. Changing the panel frequency alone does not require it.
 
     Must:
         - Read only the needed columns and dates, in parts if the source is large.

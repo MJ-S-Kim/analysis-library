@@ -38,9 +38,9 @@ def build_panel(
 
     Raises:
         InvalidInputError: If columns are missing or have a wrong type, values
-            are null or infinite, ``fill_value`` is not finite, or
-            ``schema.freq`` does not describe periods stamped with their first
-            day.
+            are null or infinite, filling would risk rounding integers,
+            ``fill_value`` is not finite, or ``schema.freq`` does not describe
+            periods stamped with their first day.
 
     Examples:
         >>> import pandas as pd
@@ -63,13 +63,18 @@ def build_panel(
     """
     offset = _period_offset(schema.freq)
     _validate_records(records, schema)
-    if fill_value is not None and not np.isfinite(fill_value):
-        raise InvalidInputError(f"fill_value must be finite, got {fill_value}")
+    if fill_value is not None and not (
+        pd.api.types.is_integer(fill_value)
+        or (pd.api.types.is_float(fill_value) and np.isfinite(fill_value))
+    ):
+        raise InvalidInputError(f"fill_value must be a finite number, got {fill_value!r}")
 
     keys = list(schema.keys)
-    stamped = records[[*keys, schema.target]].assign(
-        **{schema.time: _period_start(records[schema.time], offset)}
-    )
+    stamped = records[[*schema.series, schema.target]].copy(deep=False)
+    stamped[schema.time] = _period_start(records[schema.time], offset)
+    # pandas 3 can sum in float16, which overflows even at 40,000 + 40,000.
+    if stamped[schema.target].dtype == np.float16:
+        stamped[schema.target] = stamped[schema.target].astype(np.float32)
     panel = stamped.groupby(keys, observed=True, as_index=False)[schema.target].sum()
     if fill_value is None:
         return panel
@@ -91,9 +96,11 @@ def _period_offset(freq: str) -> pd.offsets.BaseOffset:
     return offset
 
 
-def _period_start(times: pd.Series, offset: pd.offsets.BaseOffset) -> pd.Series:
+def _period_start(times: pd.Series, offset: pd.offsets.BaseOffset) -> pd.DatetimeIndex:
     """Map each time to the first day of its period."""
-    days = times.dt.normalize()
+    days = pd.DatetimeIndex(times).normalize()
+    if isinstance(offset, pd.offsets.Day):
+        return days
     # Offsets work on one date at a time, so convert each distinct day only once.
     start_by_day = {day: offset.rollback(day) for day in days.unique()}
     return days.map(start_by_day).astype(days.dtype)
@@ -104,21 +111,50 @@ def _fill_periods(
 ) -> pd.DataFrame:
     """Add a row for every period in which a series has no records."""
     times = panel[schema.time]
-    periods = pd.DataFrame({schema.time: pd.date_range(times.min(), times.max(), freq=offset)})
-    periods[schema.time] = periods[schema.time].astype(times.dtype)
-    # Combine only series that exist, not every combination of the series columns.
-    grid = panel[list(schema.series)].drop_duplicates().merge(periods, how="cross")
-    position = pd.MultiIndex.from_frame(grid).get_indexer(
-        pd.MultiIndex.from_frame(panel[list(schema.keys)])
-    )
+    periods = pd.date_range(times.min(), times.max(), freq=offset, unit=times.dt.unit)
+    series = panel[list(schema.series)]
+    first = ~series.duplicated()
+    observed = series[first]
+    if len(observed) * len(periods) == len(panel):
+        return panel
 
-    absent = grid.drop(index=position)
-    # The smallest integer type lets the result keep the type of the summed target.
-    is_whole = float(fill_value).is_integer()
-    fill_type = np.min_scalar_type(int(fill_value)) if is_whole else float
-    absent[schema.target] = pd.Series(fill_value, index=absent.index, dtype=fill_type)
-    # Append rows instead of filling nulls, which would pass summed integers through floats.
-    return pd.concat([panel.set_index(position), absent]).sort_index(ignore_index=True)
+    # groupby sorts by series, then time. Each series occupies one block in the grid.
+    series_number = first.to_numpy().cumsum() - 1
+    period_number = periods.get_indexer(times)
+    assert (period_number >= 0).all()
+    position = series_number * len(periods) + period_number
+
+    # Append the fill value once. Missing positions take the last element, so
+    # neither a full-grid MultiIndex nor a sort of the filled rows is needed.
+    values = _append_fill_value(panel[schema.target], fill_value)
+    grid = observed.merge(periods.to_frame(index=False, name=schema.time), how="cross")
+    indexer = np.full(len(grid), -1, dtype=np.intp)
+    indexer[position] = np.arange(len(panel))
+    grid[schema.target] = values.array.take(indexer)
+    return grid
+
+
+def _append_fill_value(target: pd.Series, fill_value: float) -> pd.Series:
+    """Choose a common numeric type without silently rounding integer totals."""
+    dtype = target.to_numpy().dtype
+    if (
+        float(fill_value).is_integer()
+        and np.iinfo(np.int64).min <= int(fill_value) <= np.iinfo(np.uint64).max
+    ):
+        fill_value = int(fill_value)
+        fill_type = np.min_scalar_type(fill_value)
+        if dtype.kind in "iu" and np.iinfo(dtype).min <= fill_value <= np.iinfo(dtype).max:
+            fill_type = dtype
+    else:
+        fill_type = np.dtype(float)
+
+    # Mixing uint64 and signed integers can also promote to float64.
+    if np.result_type(dtype, fill_type).kind == "f":
+        if dtype.kind in "iu" and max(abs(int(target.min())), abs(int(target.max()))) > 2**53:
+            raise InvalidInputError("fill_value would require converting large integers to floats")
+        if float(fill_value) != fill_value:
+            raise InvalidInputError("fill_value cannot be represented exactly as a float")
+    return pd.concat([target, pd.Series([fill_value], dtype=fill_type)], ignore_index=True)
 
 
 def _validate_records(records: pd.DataFrame, schema: PanelSchema) -> None:
@@ -132,7 +168,7 @@ def _validate_records(records: pd.DataFrame, schema: PanelSchema) -> None:
         raise InvalidInputError(f"records is missing columns: {missing}")
     if records.empty:
         raise InvalidInputError("records is empty")
-    if not pd.api.types.is_datetime64_any_dtype(records[schema.time]):
+    if not pd.api.types.is_datetime64_any_dtype(records[schema.time].dtype):
         raise InvalidInputError(f"{schema.time!r} must be a datetime column")
     target = records[schema.target]
     if not pd.api.types.is_numeric_dtype(target) or pd.api.types.is_bool_dtype(target):
@@ -142,5 +178,7 @@ def _validate_records(records: pd.DataFrame, schema: PanelSchema) -> None:
     if n_null.any():
         raise InvalidInputError(f"null values found: {n_null[n_null > 0].to_dict()}")
     # In nullable columns isna() can miss NaN, which pandas 2 keeps apart from NA.
-    if not np.isfinite(target.to_numpy(dtype=float)).all():
-        raise InvalidInputError(f"{schema.target!r} contains NaN or infinite values")
+    for name in (*schema.series, schema.target):
+        column = records[name]
+        if column.dtype.kind in "fc" and not np.isfinite(column.to_numpy()).all():
+            raise InvalidInputError(f"{name!r} contains NaN or infinite values")
