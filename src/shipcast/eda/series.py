@@ -45,9 +45,9 @@ def classify_demand(
             Both defaults come from Syntetos, Boylan and Croston (2005) and are
             starting points to be checked against the data.
         weekmask: Working days from Monday to Sunday, such as ``"1111100"``, for
-            daily panels only. Days off without demand are then ignored.
-            Otherwise, demand on every working day has an interval of 1.4 days
-            and counts as infrequent.
+            daily panels only. Days off with zero net volume are ignored.
+            Nonzero days off count as periods, including net returns. Only
+            positive periods count as active.
         holidays: Further days off, used only with ``weekmask``.
 
     Returns:
@@ -55,7 +55,7 @@ def classify_demand(
         demand), ``volume``, ``volume_share``, ``adi``, ``cv2`` and ``type``:
         ``smooth``, ``erratic``, ``intermittent``, ``lumpy``, ``too_few`` (a single
         demand) or ``no_demand``. ``volume_share`` is NaN unless the total is
-        positive.
+        positive. Net returns can yield negative shares or shares above one.
 
     Raises:
         InvalidInputError: If the panel violates the schema or lacks a row for
@@ -87,7 +87,7 @@ def classify_demand(
     if (values.groupby(series, observed=True).size() != len(periods)).any():
         raise InvalidInputError("every series needs a row per period; use fill_value=0")
 
-    if weekmask is not None and schema.freq != "D":
+    if weekmask is not None and pd.tseries.frequencies.to_offset(schema.freq) != pd.offsets.Day():
         raise InvalidInputError("weekmask applies to daily panels only")
 
     active = values[target] > 0
@@ -218,7 +218,8 @@ def compare_groups(panel: pd.DataFrame, schema: PanelSchema, *, by: Sequence[str
         One row per group with ``volume``, ``share``, ``mean`` and ``cv``
         (coefficient of variation) of its total per period, and ``zero_share``,
         the part of all periods in which its total is zero. Absent rows count as
-        zero here. ``share`` is NaN unless the total is positive.
+        zero here. ``share`` is NaN unless the total is positive. Net returns can
+        yield negative shares or shares above one.
 
     Raises:
         InvalidInputError: If the panel violates the schema or lacks a period, or

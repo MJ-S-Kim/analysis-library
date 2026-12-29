@@ -22,6 +22,7 @@ from shipcast.eda import (
     month_end_share,
     monthly_pattern,
     plan_error,
+    plots,
     profile_columns,
     run_eda,
     seasonal_strength_limit,
@@ -337,6 +338,63 @@ def test_coverage_uses_local_record_dates_before_netting_or_filtering():
     result = run_eda(records, MONTHLY, settings)
     assert result.tables["month_end"]["share"].tolist() == [0.25]
     assert result.tables["monthly_pattern"]["median_share"].iloc[0] == 0.75
+
+
+def test_daily_alias_uses_the_calendar_and_missing_days_need_zero_fill():
+    dates = pd.bdate_range("2025-01-06", periods=30)
+    records = pd.DataFrame({"date": dates, "item": "a", "y": 1})
+    settings = replace(SETTINGS, fill_value=0, demand_freqs=("1D", "1D"))
+    schema = replace(DAILY, freq="1D")
+    result = run_eda(records, schema, settings)
+    assert result.tables["demand_classes"]["adi"].tolist() == [1]
+    assert result.tables["demand_types"]["type"].tolist() == ["smooth"]
+    imputed = run_eda(records, schema, replace(settings, fill_value=1))
+    assert {"demand_classes", "demand_types"} <= imputed.skipped.keys()
+
+
+def test_negative_shares_are_visible_and_group_codes_stay_exact():
+    code = 12345678901234567
+    records = pd.concat([make_panel([2, 2], item=code), make_panel([-1, -1], item=2)])
+    settings = replace(
+        SETTINGS, group_by=("item",), rank_by=("item",), fill_value=0, demand_freqs=("MS",)
+    )
+    result = run_eda(records, MONTHLY, settings)
+    assert result.facts["groups"]["largest_group"] == str(code)
+    ranking = result.tables["concentration"]
+    assert ranking["share"].tolist() == [2, -1]
+    assert plots.plot_concentration(ranking).axes[0].get_ylim()[1] >= 2
+    left, right = plots.plot_demand_types(result.tables["demand_types"]).axes[0].get_xlim()
+    assert left <= -1 and right >= 2
+
+
+def test_month_coverage_uses_custom_workdays_at_both_ends():
+    # January 2025 starts on Wednesday. Only Wednesdays work, except the first and last.
+    settings = replace(SETTINGS, weekmask="0010000", holidays=("2025-01-01", "2025-01-29"))
+    records = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2025-01-08", "2025-01-22"]).tz_localize("Asia/Seoul"),
+            "item": "a",
+            "y": [1, 3],
+        }
+    )
+    result = run_eda(records, MONTHLY, settings)
+    assert result.tables["monthly_pattern"]["median_share"].tolist() == [0.25, 0, 0.75]
+    for index in records.index:
+        partial = run_eda(records.drop(index), MONTHLY, settings)
+        assert "no complete month" in partial.skipped["month_end"]
+
+
+def test_one_working_day_keeps_volume_on_both_sides_and_draws_a_point():
+    dates = pd.to_datetime(["2025-02-01", "2025-02-28"])
+    records = pd.DataFrame({"date": dates, "item": "a", "y": [1, 3]})
+    settings = replace(
+        SETTINGS, weekmask="1000000", holidays=("2025-02-03", "2025-02-17", "2025-02-24")
+    )
+    result = run_eda(records, MONTHLY, settings)
+    pattern = result.tables["monthly_pattern"]
+    assert pattern[["days_left", "median_share"]].values.tolist() == [[0, 1]]
+    assert result.tables["month_end"]["even_share"].tolist() == [1]
+    assert plots.plot_monthly_pattern(pattern).axes[0].lines[0].get_marker() != "None"
 
 
 def test_constant_totals_do_not_imply_seasonality():

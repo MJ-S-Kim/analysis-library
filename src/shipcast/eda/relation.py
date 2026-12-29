@@ -37,9 +37,10 @@ def lagged_correlation(
     Returns:
         One row per lag with ``correlation``, ``limit``, ``exceeds_limit`` and
         ``n_pairs``. At a positive lag the driver comes **before** the target.
-        The limit covers pure noise in about 95% of cases per lag. It is too narrow
-        if neighboring periods depend on each other, which differencing can cause,
-        and with many lags some exceed it by chance.
+        The limit approximates a pointwise 95% range for independent white
+        noise. Small samples and serial dependence, including that induced by
+        differencing, can distort coverage. Searching many lags increases
+        the chance of an apparent association.
 
     Raises:
         InsufficientHistoryError: If a lag leaves fewer than 3 pairs.
@@ -92,7 +93,7 @@ def plan_error(
 
     If the monthly volume is right but the days are wrong, look at the distribution
     over days first. If the volume is wrong, look at the plan itself. Timing is what
-    cancels out within a month, so unrelated errors of opposite sign count as well.
+    cancels out within each series and month, so unrelated errors of opposite sign count as well.
 
     Args:
         panel: One row per series and period, more detailed than a month for the

@@ -54,8 +54,8 @@ class EdaSettings:
             intermittent by day may be smooth by week.
         holidays: Days off besides the weekly ones.
         weekmask: Working days from Monday to Sunday, where 1 is a working day.
-        fill_value: Set to 0 only if a period without records means no demand. If
-            omitted, analyses that need complete series are skipped.
+        fill_value: Set to 0 only if a period without records means no demand.
+            Demand classification is skipped unless this is zero.
     """
 
     season_length: int
@@ -187,8 +187,8 @@ def _required(settings: EdaSettings, name: str) -> tuple[str, ...]:
 
 def _require_filled(settings: EdaSettings) -> None:
     """Explain that intermittency cannot be judged without zeros."""
-    if settings.fill_value is None:
-        raise InvalidInputError("fill_value is not set, so no demand and no data look alike")
+    if settings.fill_value != 0:
+        raise InvalidInputError("demand classification requires fill_value=0 for missing periods")
 
 
 def _profile_facts(table: pd.DataFrame) -> dict[str, Any]:
@@ -328,19 +328,19 @@ def _month_end(
 def _groups(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSettings) -> Outcome:
     by = _required(settings, "group_by")
     table = compare_groups(panel, schema, by=by)
-    first = table.iloc[0]
+    # A row containing float statistics can round integer identifiers.
     return table, {
         "n_groups": len(table),
-        "largest_group": _label(tuple(first[list(by)])),
-        "largest_share": first["share"],
+        "largest_group": _label(tuple(table[name].iloc[0] for name in by)),
+        "largest_share": table["share"].iloc[0],
         "lowest_cv": table["cv"].min(),
         "highest_cv": table["cv"].max(),
     }
 
 
 def _calendar(freq: str, settings: EdaSettings) -> dict[str, Any]:
-    """Return the working days for daily data, or no series could be frequent by day."""
-    if freq != "D":
+    """Apply the calendar to every spelling of a single day."""
+    if pd.tseries.frequencies.to_offset(freq) != pd.offsets.Day():
         return {}
     return {"weekmask": settings.weekmask, "holidays": settings.holidays}
 
@@ -351,7 +351,7 @@ def _demand_types(records: pd.DataFrame, schema: PanelSchema, settings: EdaSetti
     if not settings.demand_freqs:
         raise InvalidInputError("demand_freqs is not set")
     tables, facts = [], []
-    for freq in settings.demand_freqs:
+    for freq in dict.fromkeys(settings.demand_freqs):
         at_freq = replace(schema, freq=freq)
         panel = build_panel(records, at_freq, fill_value=settings.fill_value)
         classes = classify_demand(panel, at_freq, **_calendar(freq, settings))

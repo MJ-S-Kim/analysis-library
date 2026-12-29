@@ -152,16 +152,12 @@ def seasonal_strength_limit(
     n_shuffles: int = 200,
     seed: int = 0,
 ) -> float:
-    """Return the seasonal strength that a series without any pattern would reach.
+    """Return the 95th percentile of seasonal strength after shuffling.
 
-    Three years of pure noise easily give a strength of 0.4. The series without
-    its trend is therefore shuffled, which removes any seasonality, and decomposed
-    again many times.
-
-    The limit is a reference, not a significance test. Shuffling also removes the
-    dependence between neighboring periods, so a dependent series without
-    seasonality exceeds it more often than in 5% of cases. With few seasons, a weak
-    but real pattern may stay below it.
+    Refit STL on permutations of the detrended series. Shuffling disrupts
+    serial dependence as well as seasonal order. A nonseasonal series can
+    exceed this reference more than 5% of the time. With few cycles, a real
+    pattern may stay below it.
 
     Requires statsmodels (``pip install "shipcast[stats]"``).
 
@@ -173,7 +169,7 @@ def seasonal_strength_limit(
         seed: Seed of the random order, for repeatable results.
 
     Returns:
-        Strength exceeded in 5% of the shuffled series.
+        Empirical 95th percentile of the shuffled strengths.
 
     Raises:
         InvalidInputError: If a component column is missing or ``n_shuffles`` is
@@ -238,18 +234,17 @@ def find_level_shifts(
     """Find periods at which the typical total differs before and after.
 
     The median of the ``window`` periods from each point on is compared with the
-    median of the ``window`` periods before it. Medians ignore single surges
-    unless the window is very short. This is a rule to find points worth checking,
-    not a test: steady growth that reaches ``min_change`` within ``window`` is
-    reported too, and changes in the first or last ``window`` periods cannot be
-    judged.
+    median of the ``window`` periods before it. A split needs a full window on
+    both sides and must reduce the sum of absolute deviations. Steady growth
+    can also trigger this rule. The selected date can differ from the actual
+    onset of a change.
 
     Args:
         panel: One row per series and period.
         schema: Column roles of ``panel``.
         window: Periods compared on each side. Use a full season, because a
             shorter window mistakes seasonality for a shift.
-        min_change: Smallest relative change to report, such as 0.2 for 20%.
+        min_change: Smallest absolute relative change to report, such as 0.2 for 20%.
 
     Returns:
         One row per shift with ``before``, ``after`` and ``change``. Of nearby
