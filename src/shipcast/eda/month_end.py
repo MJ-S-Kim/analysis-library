@@ -6,7 +6,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from shipcast.eda._inputs import as_days, require_columns
+from shipcast.eda._inputs import as_days, require_columns, require_free_names
 from shipcast.exceptions import InvalidInputError
 from shipcast.quality._inputs import as_float, require_datetime, require_table
 from shipcast.schema import PanelSchema
@@ -45,8 +45,9 @@ def monthly_pattern(
         not positive are left out, because shares of them have no meaning.
 
     Raises:
-        InvalidInputError: If columns are missing or have a wrong type, values
-            are null, or a month has no business day.
+        InvalidInputError: If columns are missing or have a wrong type, a ``by``
+            column has the name of a result column, values are null, or a month
+            has no business day.
 
     Examples:
         >>> import pandas as pd
@@ -67,6 +68,7 @@ def monthly_pattern(
         [[19.0, 0.4], [0.0, 0.6]]
     """
     by = require_columns(records, by)
+    require_free_names(by, ["month", "days_left", "value", "share", "cumulative_share"])
     require_table(records, [schema.time, schema.target], "records")
     require_datetime(records, schema.time)
     value = as_float(records, schema.target)
@@ -97,7 +99,8 @@ def monthly_pattern(
     result = grid.merge(daily, on=[*groups, "days_left"], how="left").fillna({"value": 0.0})
 
     total = result.groupby(groups, observed=True)["value"].transform("sum")
-    result = result[total > 0].assign(share=result["value"] / total).drop(columns="value")
+    result["share"] = result.pop("value") / total
+    result = result[total > 0].copy()
     result["cumulative_share"] = result.groupby(groups, observed=True)["share"].cumsum()
     return result.reset_index(drop=True)
 

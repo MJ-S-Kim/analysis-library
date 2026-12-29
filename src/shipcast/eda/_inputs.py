@@ -63,6 +63,13 @@ def require_columns(table: pd.DataFrame, by: Sequence[str]) -> list[str]:
     return by
 
 
+def require_free_names(by: Sequence[str], results: Sequence[str]) -> None:
+    """Reject grouping columns that a result column would overwrite or duplicate."""
+    clash = sorted(set(by) & set(results))
+    if clash:
+        raise InvalidInputError(f"rename grouping columns that clash with results: {clash}")
+
+
 def as_days(holidays: Sequence[date | str]) -> np.ndarray:
     """Convert holidays to the day type required by numpy."""
     return np.array([np.datetime64(day, "D") for day in holidays], dtype="datetime64[D]")

@@ -86,7 +86,7 @@ def main() -> None:
         **cfg["companions"],
     )
     folder = ROOT / cfg["output"]["folder"]
-    paths = write_report(result, folder, group_by=settings.group_by, synthetic=True)
+    paths = write_report(result, folder, synthetic=True)
     print(f"[synthetic] Analyses done: {len(result.tables)}, skipped: {result.skipped}")
     print(f"[synthetic] Files written to {folder}: {len(paths)}")
 

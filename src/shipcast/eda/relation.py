@@ -5,9 +5,13 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
-from shipcast.eda._inputs import panel_values, total_series
+from shipcast.eda._inputs import panel_values, require_free_names, total_series
 from shipcast.exceptions import InsufficientHistoryError, InvalidInputError
 from shipcast.schema import PanelSchema
+
+_ERROR_COLUMNS = (
+    "wape", "volume_error", "timing_error", "bias", "n_compared", "n_without_plan",
+)  # fmt: skip
 
 
 def lagged_correlation(
@@ -89,7 +93,9 @@ def plan_error(
 
     Args:
         panel: One row per series and period, more detailed than a month for the
-            timing to be visible. ``plan`` must be the version known when the
+            timing to be visible. A plan without a row is not compared, which
+            hides over-planning; a panel built with ``fill_value=0`` has rows for
+            periods without actuals. ``plan`` must be the version known when the
             forecast is due, see :func:`shipcast.backtest.select_snapshot`.
         schema: Column roles of ``panel``.
         plan: Numeric column with the planned quantity. Rows where it is null are
@@ -132,6 +138,7 @@ def plan_error(
     by = [by] if isinstance(by, str) else list(by)
     if not set(by) <= {*schema.series, "month"}:
         raise InvalidInputError(f"by must name series columns or 'month', got {by}")
+    require_free_names(by, _ERROR_COLUMNS)
     values = panel_values(panel, schema, (plan,))
     times = pd.DatetimeIndex(values[schema.time]).tz_localize(None)
     # Avoid the name "month", which may be a column of the panel.

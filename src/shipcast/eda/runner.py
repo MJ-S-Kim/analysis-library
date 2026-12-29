@@ -69,12 +69,14 @@ class EdaResult:
 
     Attributes:
         schema: Column roles used in the run.
+        settings: Choices used in the run.
         tables: Result tables by analysis name, in reading order.
         facts: Key figures by analysis name, used in the written summary.
         skipped: Reason by analysis name for each analysis that could not run.
     """
 
     schema: PanelSchema
+    settings: EdaSettings
     tables: dict[str, pd.DataFrame] = field(default_factory=dict)
     facts: dict[str, dict[str, Any]] = field(default_factory=dict)
     skipped: dict[str, str] = field(default_factory=dict)
@@ -100,7 +102,8 @@ def run_eda(
         settings: Choices of the analyses.
         companions: Optional table with one row per series and period at
             ``schema.freq``, holding the plan and the drivers. Rows for which
-            the target has no row are not used.
+            the target has no row are not used, but the key figures of
+            ``plan_error`` say how many plans that concerns.
         plan: Column of ``companions`` with the planned quantity, in the version
             known when the forecast is due.
         drivers: Columns of ``companions`` that may lead the target.
@@ -115,7 +118,7 @@ def run_eda(
     if companions is None and (plan is not None or drivers):
         raise InvalidInputError("plan and drivers need companions")
     panel = build_panel(records, schema, fill_value=settings.fill_value)
-    result = EdaResult(schema)
+    result = EdaResult(schema, settings)
 
     _run(result, "profile", lambda: _with_facts(profile_columns(records), _profile_facts))
     _run(result, "trend", lambda: _trend(panel, schema, settings))
@@ -196,7 +199,7 @@ def _trend(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSettings) -> O
         "cv": total.std(ddof=0) / total.mean() if total.mean() > 0 else np.nan,
         "peak": times[total.idxmax()],
         "peak_total": total.max(),
-        "median_season_change": table["season_change"].median(),
+        "median_season_change": table["season_change"].dropna().median(),
     }
 
 
@@ -204,7 +207,14 @@ def _level_shifts(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSetting
     table = find_level_shifts(
         panel, schema, window=settings.shift_window, min_change=settings.shift_min_change
     )
-    return table, {"n_shifts": len(table), "min_change": settings.shift_min_change}
+    periods = panel[schema.time].drop_duplicates().sort_values()
+    return table, {
+        "n_shifts": len(table),
+        "min_change": settings.shift_min_change,
+        # Without these, no shift found could be read as no shift anywhere.
+        "first_checked": periods.iloc[settings.shift_window],
+        "last_checked": periods.iloc[-settings.shift_window],
+    }
 
 
 def _decomposition(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSettings) -> Outcome:
@@ -256,7 +266,9 @@ def _complete_months(
     calendar = {"holidays": settings.holidays, "weekmask": settings.weekmask}
     pattern = monthly_pattern(records, schema, by=by, **calendar)
     # Judge by all records together, since a single group may simply ship rarely.
-    overall = monthly_pattern(records, schema, **calendar)
+    overall = monthly_pattern(records, schema, **calendar) if by else pattern
+    if overall.empty:
+        raise InsufficientHistoryError("no month with a positive total")
     active = overall[overall["share"] != 0].groupby("month")["days_left"].agg(["min", "max"])
     n_days = overall.groupby("month").size()
     first, last = active.index[0], active.index[-1]
@@ -283,6 +295,7 @@ def _month_end(
         "even": table["even_share"].median(),
         "smallest": table["share"].min(),
         "largest": table["share"].max(),
+        "n_quarter_ends": table.loc[quarter_end, "month"].nunique(),
         "quarter_end": table.loc[quarter_end, "share"].median(),
         "other_months": table.loc[~quarter_end, "share"].median(),
     }
@@ -368,7 +381,10 @@ def _join_companions(
     clash = sorted(set(columns) & set(panel.columns))
     if clash:
         raise InvalidInputError(f"companion columns clash with panel columns: {clash}")
-    return panel.merge(companions[[*keys, *columns]], on=keys, how="left")
+    try:
+        return panel.merge(companions[[*keys, *columns]], on=keys, how="left")
+    except ValueError as error:  # Key types differ, such as text and numbers.
+        raise InvalidInputError(f"companions cannot be joined: {error}") from error
 
 
 def _plan_error(
@@ -387,6 +403,7 @@ def _plan_error(
         first = table.iloc[0]
         return table, {
             **first[names].to_dict(),
+            **_plans_without_actual(joined, companions, schema, plan),
             "n_without_plan": int(first["n_without_plan"]),
             "n_compared": int(first["n_compared"]),
         }
@@ -397,6 +414,17 @@ def _plan_error(
         "worst": worst["wape"],
         "n_over": int((table["bias"] > 0).sum()),
     }
+
+
+def _plans_without_actual(
+    joined: pd.DataFrame, companions: pd.DataFrame, schema: PanelSchema, plan: str
+) -> dict[str, Any]:
+    """Count the plans within the panel's range that found no row to compare with."""
+    in_range = companions[schema.time].between(joined[schema.time].min(), joined[schema.time].max())
+    planned, compared = companions.loc[in_range, plan], joined[plan]
+    n_left_out = int(planned.notna().sum() - compared.notna().sum())
+    share = 1 - compared.abs().sum() / planned.abs().sum() if n_left_out else 0.0
+    return {"n_plans_left_out": n_left_out, "share_left_out": share}
 
 
 def _drivers(
@@ -417,7 +445,10 @@ def _drivers(
         leading = table[(table["lag"] > 0) & table["correlation"].notna()]
         if len(leading):
             strongest = leading.loc[leading["correlation"].abs().idxmax()]
-            best.append(f"{driver} {int(strongest['lag'])} ({strongest['correlation']:.2f})")
+            best.append(
+                f"{driver} {int(strongest['lag'])}"
+                f" ({strongest['correlation']:.2f} / {strongest['limit']:.2f})"
+            )
     return pd.concat(tables, ignore_index=True), {"strongest": ", ".join(best) or "-"}
 
 

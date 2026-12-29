@@ -31,14 +31,14 @@ check = "첫 기간과 마지막 기간은 일부 날짜만 담겼을 수 있습
 [analysis.level_shifts]
 title = "수준 변화"
 question = "수준이 바뀐 시점이 있는가, 학습 기간을 어디서부터 쓸 것인가"
-fact = "{min_change:.0%} 이상 바뀐 시점 {n_shifts}개"
-check = "해당 시점에 거래처, 창고, 기록 방식이 바뀌었는지 담당자에게 확인합니다."
+fact = "{first_checked:%Y-%m-%d}~{last_checked:%Y-%m-%d} 사이에서 앞뒤 수준이 {min_change:.0%} 이상 다른 시점 {n_shifts}개"
+check = "꾸준히 늘거나 줄어도 잡히므로 추이 그래프로 구분합니다. 갑자기 바뀌었다면 그때 거래처, 창고, 기록 방식이 바뀌었는지 담당자에게 확인합니다."
 
 [analysis.decomposition]
 title = "추세와 계절성"
 question = "추세와 계절성이 뚜렷한가"
 fact = "계절성 강도 {seasonal_strength:.2f}, 계절성이 없어도 나올 수 있는 값 {seasonal_limit:.2f}. 추세 강도 {trend_strength:.2f} (0 없음, 1 뚜렷함. 주기 {season_length}, {n_seasons:.1f}회 반복)"
-check = "계절성 강도가 기준값보다 뚜렷하게 클 때만 계절성이 있다고 봅니다. 반복이 적을수록 기준값이 높아집니다."
+check = "계절성 강도가 기준값보다 작으면 계절성을 확인하지 못한 것이지 없다는 뜻은 아닙니다. 기준값보다 커도 이웃한 기간끼리 비슷한 자료라면 우연일 수 있으므로 매년 같은 때에 반복되는지 그래프로 확인합니다."
 
 [analysis.autocorrelation]
 title = "자기상관"
@@ -50,12 +50,12 @@ check = "추세가 있으면 모든 시차의 상관이 높게 나옵니다. 추
 title = "월내 누적 곡선"
 question = "월내 패턴이 매달 비슷한가"
 fact = "{n_months}개월 기준(중간에 끊긴 첫 달과 마지막 달 제외). 월별 차이(가운데 절반의 폭)가 가장 큰 날 {largest_spread:.1%}p"
-check = "폭이 좁으면 월 총량을 일별 비율로 나누는 방식이 유리하고, 넓으면 일별 예측이 어렵다는 근거가 됩니다."
+check = "폭이 좁으면 월 총량을 일별 비율로 나누는 방식을 먼저 시험하고, 넓으면 고정된 비율로 나누기 어려울 수 있습니다."
 
 [analysis.month_end]
 title = "월말 집중"
 question = "월말에 얼마나 몰리는가"
-fact = "마지막 {last_days}영업일 비중의 중앙값 {median:.1%} (고르게 나가면 {even:.1%}). 범위 {smallest:.1%}~{largest:.1%}. 분기말 {quarter_end:.1%}, 그 외 달 {other_months:.1%}"
+fact = "마지막 {last_days}영업일 비중의 중앙값 {median:.1%} (고르게 나가면 {even:.1%}). 범위 {smallest:.1%}~{largest:.1%}. 분기말({n_quarter_ends}개월) {quarter_end:.1%}, 그 외 달 {other_months:.1%}"
 check = "실제로 물량이 나간 것인지, 전산 처리가 월말에 몰린 것인지 확인합니다."
 
 [analysis.groups]
@@ -74,13 +74,13 @@ check = "그룹마다 휴무일이 다르면 달력을 나눠 다시 실행합�
 title = "그룹별 월말 집중"
 question = "월말 집중이 일부 그룹에서만 나타나는가"
 fact = "마지막 {last_days}영업일 비중이 가장 높은 그룹 {highest_group} ({highest:.1%}), 가장 낮은 그룹 {lowest_group} ({lowest:.1%})"
-check = "차이가 크면 그룹별 일별 비율을 따로 씁니다."
+check = "차이가 크면 일별 비율을 그룹별로 따로 구해 비교합니다."
 
 [analysis.demand_types]
 title = "집계 단위별 수요 유형"
 question = "계열은 얼마나 희소한가, 어떤 단위로 예측할 것인가"
 fact = "자주 발생하는 계열(smooth, erratic)의 비중(괄호는 물량 비중): {frequent}. 일 단위는 영업일만 셈"
-check = "일 단위에서 희소해도 주 단위에서 안정되면 주 단위 예측의 근거가 됩니다."
+check = "일 단위에서 희소해도 주 단위에서 자주 발생하면 주 단위 예측을 후보로 비교합니다."
 
 [analysis.demand_classes]
 title = "계열별 수요 유형"
@@ -97,8 +97,8 @@ check = "개별로 예측할 대상과 묶어서 예측할 대상을 나누는 �
 [analysis.plan_error]
 title = "계획 오차"
 question = "현행 계획은 얼마나 맞는가"
-fact = "WAPE {wape:.1%} = 월 총량 오차 {volume_error:.1%} + 날짜 오차 {timing_error:.1%}. 편향 {bias:+.1%}. 비교한 행 {n_compared:,}개, 계획이 없는 행 {n_without_plan:,}개"
-check = "예측 시점에 있던 계획 버전인지 확인합니다. 최종본이면 오차가 실제보다 작게 나옵니다."
+fact = "WAPE {wape:.1%} = 월 총량 오차 {volume_error:.1%} + 날짜 오차 {timing_error:.1%}. 편향 {bias:+.1%}. 비교한 행 {n_compared:,}개, 계획이 없는 행 {n_without_plan:,}개. 실적 행이 없어 비교하지 못한 계획 {n_plans_left_out:,}개(계획 물량의 {share_left_out:.1%})"
+check = "비교하지 못한 계획이 많으면 편향이 실제보다 낮게 나옵니다. 예측 시점에 있던 계획 버전인지 확인합니다. 최종본이면 오차가 실제보다 작게 나옵니다."
 
 [analysis.plan_error_by_month]
 title = "월별 계획 오차"
@@ -109,5 +109,5 @@ check = "오차가 큰 달에 무슨 일이 있었는지 확인해 이벤트 변
 [analysis.drivers]
 title = "선행 변수"
 question = "무엇이 출하보다 먼저 움직이는가"
-fact = "변수별로 가장 강한 선행 시차(괄호는 상관): {strongest}"
-check = "여러 시차를 보면 우연히 높은 값이 나올 수 있습니다. 업무 흐름으로 설명되는지 확인합니다."
+fact = "변수별로 가장 강한 선행 시차(괄호는 상관 / 잡음 범위): {strongest}"
+check = "상관의 크기가 잡음 범위 안이면 선행한다고 보지 않습니다. 시차 0이나 음의 시차에서 더 강하면 먼저 움직이는 변수가 아닐 수 있습니다. 여러 시차를 보면 우연히 높은 값도 나오므로 업무 흐름으로 설명되는지 확인합니다."

@@ -1,5 +1,6 @@
 """Output of the analyses as an Excel workbook, charts and a written summary."""
 
+import re
 import tomllib
 from collections.abc import Callable
 from importlib.resources import files
@@ -13,13 +14,14 @@ from shipcast.exceptions import InvalidInputError
 
 _WORKBOOK, _SUMMARY, _CHARTS = "eda_tables.xlsx", "eda_summary.md", "charts"
 _MAX_COLUMN_WIDTH = 60
+# Control characters other than tab, line feed and carriage return.
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 def write_report(
     result: EdaResult,
     folder: Path | str,
     *,
-    group_by: tuple[str, ...] = (),
     synthetic: bool = False,
     max_rows: int = 100_000,
 ) -> list[Path]:
@@ -35,7 +37,6 @@ def write_report(
         result: Output of :func:`shipcast.eda.run_eda`.
         folder: Folder for the files, created if needed. Results of real data
             must stay outside the repository.
-        group_by: ``EdaSettings.group_by`` used in the run, for charts per group.
         synthetic: Mark the files as made from synthetic data.
         max_rows: Largest number of rows written per sheet. The workbook and the
             summary say where a table was cut.
@@ -57,7 +58,7 @@ def write_report(
     workbook = folder / f"{prefix}{_WORKBOOK}"
     _write_workbook(result, workbook, labels, max_rows)
     images = {}
-    for name, draw in _chart_functions(result, group_by).items():
+    for name, draw in _chart_functions(result).items():
         images[name] = charts / f"{prefix}{name}.png"
         draw().savefig(images[name])
     summary = folder / f"{prefix}{_SUMMARY}"
@@ -66,7 +67,7 @@ def write_report(
     return [workbook, summary, *images.values()]
 
 
-def _chart_functions(result: EdaResult, group_by: tuple[str, ...]) -> dict[str, Callable]:
+def _chart_functions(result: EdaResult) -> dict[str, Callable]:
     """Return a function that draws the chart of each analysis that has one."""
     from shipcast.eda import plots
 
@@ -80,7 +81,7 @@ def _chart_functions(result: EdaResult, group_by: tuple[str, ...]) -> dict[str, 
         "monthly_pattern": lambda: plots.plot_monthly_pattern(tables["monthly_pattern"]),
         "month_end": lambda: plots.plot_month_end(tables["month_end"]),
         "group_monthly_pattern": lambda: plots.plot_monthly_pattern(
-            tables["group_monthly_pattern"], group_by
+            tables["group_monthly_pattern"], result.settings.group_by
         ),
         "demand_types": lambda: plots.plot_demand_types(tables["demand_types"]),
         "concentration": lambda: plots.plot_concentration(tables["concentration"]),
@@ -114,20 +115,31 @@ def _write_workbook(result: EdaResult, path: Path, labels: dict, max_rows: int) 
 
     with pd.ExcelWriter(path, engine="openpyxl") as writer:
         for name, table in sheets.items():
-            _without_time_zones(table).to_excel(
-                writer, sheet_name=name, index=False, freeze_panes=(1, 0)
-            )
+            _for_excel(table).to_excel(writer, sheet_name=name, index=False, freeze_panes=(1, 0))
             sheet = writer.sheets[name]
+            for cells in sheet.iter_rows():
+                for cell in cells:
+                    if cell.data_type == "f":  # Text such as "=A1" is a code, not a formula.
+                        cell.data_type = "s"
             for cells in sheet.iter_cols(min_row=1, max_row=min(len(table) + 1, 200)):
                 width = max(len(str(cell.value)) for cell in cells if cell.value is not None)
                 letter = cells[0].column_letter
                 sheet.column_dimensions[letter].width = min(width * 1.3 + 2, _MAX_COLUMN_WIDTH)
 
 
-def _without_time_zones(table: pd.DataFrame) -> pd.DataFrame:
-    """Drop time zones, which Excel cannot store, keeping the local time."""
-    zoned = table.select_dtypes("datetimetz").columns
-    return table.assign(**{name: table[name].dt.tz_localize(None) for name in zoned})
+def _for_excel(table: pd.DataFrame) -> pd.DataFrame:
+    """Drop time zones, keeping the local time, and replace control characters.
+
+    Excel can store neither.
+    """
+    result = table.copy()
+    for name in table.select_dtypes("datetimetz").columns:
+        result[name] = table[name].dt.tz_localize(None)
+    for name in table.select_dtypes(exclude=["number", "datetime", "datetimetz"]).columns:
+        result[name] = table[name].map(
+            lambda value: _CONTROL.sub("\ufffd", value) if isinstance(value, str) else value
+        )
+    return result
 
 
 def _cut_note(table: pd.DataFrame, labels: dict, max_rows: int) -> str:

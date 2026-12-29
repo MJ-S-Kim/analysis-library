@@ -6,9 +6,19 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from shipcast.eda._inputs import all_periods, as_days, panel_values, require_columns
+from shipcast.eda._inputs import (
+    all_periods,
+    as_days,
+    panel_values,
+    require_columns,
+    require_free_names,
+)
 from shipcast.exceptions import InvalidInputError
 from shipcast.schema import PanelSchema
+
+_CLASS_COLUMNS = ("n_periods", "n_active", "volume", "volume_share", "adi", "cv2", "type")
+_RANK_COLUMNS = ("rank", "volume", "share", "cumulative_share")
+_GROUP_COLUMNS = ("volume", "share", "mean", "cv", "zero_share")
 
 
 def classify_demand(
@@ -71,6 +81,7 @@ def classify_demand(
     values = panel_values(panel, schema)
     periods = all_periods(values[schema.time], schema.freq)
     series, target = list(schema.series), schema.target
+    require_free_names(series, [*_CLASS_COLUMNS, "position", "first"])
     if (values.groupby(series, observed=True).size() != len(periods)).any():
         raise InvalidInputError("every series needs a row per period; use fill_value=0")
 
@@ -177,6 +188,7 @@ def concentration(panel: pd.DataFrame, schema: PanelSchema, *, by: Sequence[str]
         [0.7, 0.9, 1.0]
     """
     by = _series_columns(schema, by)
+    require_free_names(by, _RANK_COLUMNS)
     volume = panel_values(panel, schema).groupby(by, observed=True)[schema.target].sum()
     total = volume.sum()
     if total <= 0:
@@ -222,6 +234,7 @@ def compare_groups(panel: pd.DataFrame, schema: PanelSchema, *, by: Sequence[str
         [0.0, 0.5]
     """
     by = _series_columns(schema, by)
+    require_free_names(by, _GROUP_COLUMNS)
     values = panel_values(panel, schema)
     periods = all_periods(values[schema.time], schema.freq)
     totals = values.groupby([*by, schema.time], observed=True)[schema.target].sum()

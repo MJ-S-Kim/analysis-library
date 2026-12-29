@@ -150,6 +150,10 @@ def seasonal_strength_limit(
     its trend is therefore shuffled, which removes any seasonality, and decomposed
     again many times. A real pattern should exceed the returned limit.
 
+    Shuffling also removes the dependence between neighboring periods. A strongly
+    dependent series without seasonality therefore exceeds the limit more often than
+    in 5% of cases, and with few seasons a weak pattern may stay below it.
+
     Requires statsmodels (``pip install "shipcast[stats]"``).
 
     Args:
@@ -222,10 +226,13 @@ def autocorrelation(panel: pd.DataFrame, schema: PanelSchema, *, max_lag: int) -
 def find_level_shifts(
     panel: pd.DataFrame, schema: PanelSchema, *, window: int, min_change: float
 ) -> pd.DataFrame:
-    """Find periods at which the typical total changes and stays changed.
+    """Find periods at which the typical total differs before and after.
 
     The median of the ``window`` periods from each point on is compared with the
-    median of the ``window`` periods before it. Medians ignore single surges.
+    median of the ``window`` periods before it. Medians ignore single surges. This is
+    a rule to find points worth checking, not a test: steady growth that reaches
+    ``min_change`` within ``window`` is reported too, and changes in the first or
+    last ``window`` periods cannot be judged.
 
     Args:
         panel: One row per series and period.
@@ -237,8 +244,7 @@ def find_level_shifts(
     Returns:
         One row per shift with ``before``, ``after`` and ``change``. Of nearby
         candidates within ``window``, only the point that best separates two
-        levels is kept. ``change`` is
-        infinite if the level before was zero.
+        levels is kept. ``change`` is infinite if the level before was zero.
 
     Raises:
         InsufficientHistoryError: If there are fewer than ``2 * window`` periods.

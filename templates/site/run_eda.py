@@ -40,7 +40,7 @@ def main() -> None:
     table: pd.DataFrame = load(config)
     result = run_eda(table, schema, settings, **load_companions(config))
     folder = CONFIG.parent / config["output"]["folder"]
-    paths = write_report(result, folder, group_by=tuple(settings.group_by))
+    paths = write_report(result, folder)
 
     print(f"analyses done : {len(result.tables)}")
     for name, reason in result.skipped.items():

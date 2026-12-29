@@ -1,8 +1,10 @@
 import importlib.util
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import openpyxl
 import pandas as pd
 import pytest
 
@@ -301,6 +303,59 @@ def test_report_marks_long_tables_and_keeps_zoned_times(tmp_path):
     assert "synthetic" not in paths[0].name
 
 
+def test_plans_without_an_actual_are_reported():
+    # Item b stops shipping in July, but its plan goes on.
+    days = pd.bdate_range("2025-01-01", "2025-12-31")
+    records = pd.concat(
+        [
+            pd.DataFrame({"item": "a", "date": days, "y": 1}),
+            pd.DataFrame({"item": "b", "date": days[days < "2025-07-01"], "y": 1}),
+        ]
+    )
+    months = pd.date_range("2025-01-01", "2026-03-01", freq="MS")  # Partly in the future.
+    plans = pd.concat([pd.DataFrame({"item": i, "date": months, "plan": 20}) for i in "ab"])
+    gaps = run_eda(records, MONTHLY, SETTINGS, companions=plans, plan="plan").facts["plan_error"]
+    assert (gaps["n_plans_left_out"], gaps["share_left_out"]) == (6, 0.25)
+    filled = replace(SETTINGS, fill_value=0)
+    full = run_eda(records, MONTHLY, filled, companions=plans, plan="plan").facts["plan_error"]
+    assert (full["n_plans_left_out"], full["share_left_out"]) == (0, 0)
+    assert full["bias"] > gaps["bias"] + 0.2
+
+
+def test_problems_in_one_analysis_do_not_stop_the_run():
+    days = pd.bdate_range("2025-01-01", "2025-06-30")
+    records = pd.DataFrame({"type": 1, "date": days, "y": 0})
+    schema = replace(MONTHLY, series=("type",))
+    plans = pd.DataFrame({"type": ["1"], "date": [pd.Timestamp("2025-01-01")], "plan": [1]})
+    settings = replace(SETTINGS, fill_value=0)
+    result = run_eda(records, schema, settings, companions=plans, plan="plan")
+    assert monthly_pattern(records, schema).empty
+    assert "positive total" in result.skipped["month_end"]
+    assert "clash" in result.skipped["demand_types"]
+    assert "cannot be joined" in result.skipped["plan_error"]
+    assert "trend" in result.tables
+
+
+@pytest.mark.parametrize("name", ["month", "value"])
+def test_group_names_that_clash_with_results_are_rejected(name):
+    records = pd.DataFrame({name: "a", "date": [pd.Timestamp("2025-01-31")], "y": [1]})
+    with pytest.raises(InvalidInputError, match="clash"):
+        monthly_pattern(records, replace(DAILY, series=(name,)), by=[name])
+
+
+def test_workbook_keeps_codes_as_text(tmp_path):
+    days = pd.bdate_range("2025-01-01", "2025-06-30")
+    codes = ["=1+1", "a\x02b"]
+    records = pd.concat([pd.DataFrame({"item": c, "date": days, "y": 1}) for c in codes])
+    settings = replace(SETTINGS, rank_by=("item",))
+    paths = write_report(run_eda(records, MONTHLY, settings), tmp_path)
+    cells = openpyxl.load_workbook(paths[0])["concentration"]["B"]
+    assert [(cell.value, cell.data_type) for cell in cells[1:]] == [
+        ("=1+1", "s"),
+        ("a\ufffdb", "s"),
+    ]
+
+
 def load_example():
     path = ROOT / "examples" / "eda_synthetic.py"
     spec = importlib.util.spec_from_file_location("eda_synthetic", path)
@@ -320,13 +375,15 @@ def test_example_finds_the_planted_patterns(tmp_path):
 
     assert not result.skipped
     (shift,) = result.tables["level_shifts"][schema.time]
+    checked = result.facts["level_shifts"]
+    assert checked["first_checked"] <= shift <= checked["last_checked"]
     assert abs(shift - pd.Timestamp(planted["level_shift_on"])) <= pd.Timedelta(weeks=4)
     assert result.facts["group_month_end"]["highest_group"] == "X"
     assert result.facts["group_month_end"]["lowest_group"] == "Z"
     lead = planted["production_lead_weeks"]
     assert result.facts["drivers"]["strongest"].startswith(f"produced {lead} ")
 
-    paths = write_report(result, tmp_path, group_by=settings.group_by, synthetic=True)
+    paths = write_report(result, tmp_path, synthetic=True)
     assert all("synthetic" in path.name for path in paths)
     summary = paths[1].read_text(encoding="utf-8")
     for image in paths[2:]:
