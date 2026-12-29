@@ -8,6 +8,8 @@
 # columns of each source when there are several.
 # Dates to extract. Start with a month or two, then widen to the full range. extract()
 # has to read them, because the template does not use them by itself.
+# Both days are included. If the column has a time of day, filter with
+# "< extract_end + 1 day". "<= extract_end" would drop the last day after midnight.
 # extract_start = 2024-01-01
 # extract_end = 2024-02-29
 
