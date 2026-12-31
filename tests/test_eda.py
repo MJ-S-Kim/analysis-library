@@ -13,6 +13,7 @@ from analysis_library.eda import (
     EdaSettings,
     autocorrelation,
     classify_demand,
+    compare_demand_levels,
     compare_groups,
     component_strength,
     concentration,
@@ -26,6 +27,7 @@ from analysis_library.eda import (
     profile_columns,
     run_eda,
     seasonal_strength_limit,
+    segment_demand,
     total_by_period,
     write_report,
 )
@@ -229,6 +231,130 @@ def test_classification_needs_zero_rows():
         classify_demand(panel, MONTHLY)
 
 
+def test_segments_combine_frequency_and_volume():
+    series = {
+        "big": [50, 60] * 6,
+        "rare_big": [0, 0, 0, 100] * 3,
+        "steady": [2, 3] * 6,
+        "rare": [5, 0, 0, 0] * 3,
+        "once": [0] * 5 + [10] + [0] * 6,
+        "none": [0] * 12,
+    }
+    panel = pd.concat([make_panel(v, item=name) for name, v in series.items()])
+    # Volumes are 660, 300, 30, 15, 10 and 0, so the first two hold 95% of 1015.
+    segments = segment_demand(classify_demand(panel, MONTHLY), volume_cut=0.8).set_index("item")
+    assert segments["segment"].to_dict() == {
+        "big": "frequent_large",
+        "rare_big": "infrequent_large",
+        "steady": "frequent_small",
+        "rare": "infrequent_small",
+        "once": "too_few",
+        "none": "no_demand",
+    }
+    assert segments["large"].tolist() == [True, True, False, False, False, False]
+    assert segments.loc["rare_big", "active_share"] == pytest.approx(3 / 9)
+
+
+@pytest.mark.parametrize("name", ["segment", "large", "active_share"])
+def test_segments_reject_identifier_collisions(name):
+    classes = classify_demand(make_panel([2, 3]), MONTHLY).rename(columns={"item": name})
+    with pytest.raises(InvalidInputError, match=name):
+        segment_demand(classes)
+
+
+def test_large_includes_every_tie_at_the_boundary():
+    classes = pd.DataFrame({"volume": [1, 2, 5, 2], "adi": 1.0, "type": "smooth"})
+    assert segment_demand(classes)["large"].tolist() == [True, True, True, False]
+
+
+def test_large_segment_matches_the_concentration_ranking_without_ties():
+    rng = np.random.default_rng(0)
+    panel = pd.concat([make_panel(rng.integers(1, 100, 6) * n, item=n) for n in range(1, 30)])
+    ranking = concentration(panel, MONTHLY, by=["item"])
+    expected = int((ranking["cumulative_share"] < 0.8).sum()) + 1
+    assert segment_demand(classify_demand(panel, MONTHLY))["large"].sum() == expected
+
+
+def test_large_series_stop_exactly_at_the_cut_and_never_include_returns():
+    classes = pd.DataFrame({"volume": [0.1, 0.7, 0.2], "adi": 1.0, "type": "smooth"})
+    assert segment_demand(classes, volume_cut=0.9)["large"].tolist() == [True, True, False]
+    classes["volume"] = [10, -4, 1]
+    assert segment_demand(classes, volume_cut=1)["large"].tolist() == [True, False, False]
+
+
+@pytest.mark.parametrize("cut", [0, 1.1, np.nan])
+def test_segments_reject_invalid_input(cut):
+    classes = pd.DataFrame({"volume": [1], "adi": 1.0, "type": "smooth"})
+    with pytest.raises(InvalidInputError, match="volume_cut"):
+        segment_demand(classes, volume_cut=cut)
+    with pytest.raises(InvalidInputError, match="positive"):
+        segment_demand(classes.assign(volume=0))
+
+
+def test_aggregation_levels_match_a_separate_classification():
+    schema = replace(DAILY, series=("site", "item"))
+    days = pd.bdate_range("2025-01-06", periods=40)
+    # Each item ships every fourth working day, and the four take turns.
+    records = pd.DataFrame(
+        {"site": "X", "item": list("abcd") * 10, "group": list("ppqq") * 10, "date": days, "y": 5}
+    )
+    table = compare_demand_levels(
+        records,
+        schema,
+        levels=[["site", "item"], "group", []],
+        freqs=["D", "W-MON"],
+        weekmask="1111100",
+    )
+    assert table["level"].unique().tolist() == ["site / item", "group", "(total)"]
+    assert table["n_series"].tolist() == [4, 4, 2, 2, 1, 1]
+    share = table.set_index(["level", "freq"])["frequent_volume_share"]
+    assert share["site / item"].tolist() == [0, 1]
+    assert share["group"].tolist() == [0, 1]
+    assert share["(total)"].tolist() == [1, 1]
+
+
+def test_aggregation_levels_reject_empty_choices_and_keep_undefined_shares():
+    records = make_panel([1, -1, 0])
+    with pytest.raises(InvalidInputError, match="empty"):
+        compare_demand_levels(records, MONTHLY, levels=[], freqs=["MS"])
+    table = compare_demand_levels(records, MONTHLY, levels=[["item"]], freqs=["MS"])
+    assert table["frequent_series_share"].tolist() == [0]
+    assert table["frequent_volume_share"].isna().all()
+    axes = plots.plot_demand_levels(table).axes[0]
+    assert axes.get_xlim() == (0, 1)
+    assert axes.texts[0].get_text() == "N/A"
+
+
+def test_single_positive_period_counts_only_in_denominators_even_for_the_total():
+    records = make_panel([10, 10], freq="D")
+    levels = compare_demand_levels(records, DAILY, levels=[[]], freqs=["D", "MS"])
+    assert levels["frequent_series_share"].tolist() == [1, 0]
+    assert levels["frequent_volume_share"].tolist() == [1, 0]
+    monthly = build_panel(records, MONTHLY, fill_value=0)
+    assert segment_demand(classify_demand(monthly, MONTHLY))["segment"].tolist() == ["too_few"]
+
+
+def test_frequent_series_can_have_negative_net_volume_and_adi_cut_is_strict():
+    records = pd.concat([make_panel([1, 1, 1, 1, -6]), make_panel([4, 0, 0, 0, 0], item="b")])
+    levels = compare_demand_levels(records, MONTHLY, levels=[["item"]], freqs=["MS"])
+    assert levels.loc[0, "frequent_volume_share"] == -1
+    assert plots.plot_demand_levels(levels).axes[0].get_xlim()[0] <= -1
+    at_cut = compare_demand_levels(records, MONTHLY, levels=[["item"]], freqs=["MS"], adi_cut=1.25)
+    assert at_cut.loc[0, "frequent_volume_share"] == 0
+
+
+def test_returns_count_in_net_volume_but_not_as_demand():
+    records = pd.concat([make_panel([0, 10]), make_panel([-4, 0], item="b")])
+    segments = segment_demand(classify_demand(records, MONTHLY))
+    assert segments["segment"].tolist() == ["too_few", "no_demand"]
+    assert segments["large"].tolist() == [True, False]
+    assert segments.loc[0, "active_share"] == 1
+    assert pd.isna(segments.loc[1, "active_share"])
+    figure = plots.plot_demand_segments(segments)
+    assert "1 with nonpositive net volume omitted" in figure.get_suptitle()
+    assert figure.axes[0].lines[0].get_ydata()[0] == 10
+
+
 def test_groups_and_concentration():
     schema = PanelSchema(time="date", target="y", series=("site", "item"), freq="MS")
     panel = pd.concat(
@@ -307,6 +433,23 @@ SETTINGS = EdaSettings(
 )
 
 
+def test_legacy_positional_settings_keep_the_calendar_and_fill_value():
+    settings = EdaSettings(12, 3, 6, 0.3, 5, (), (), ("D",), ("2025-01-01",), "1111110", 0)
+    assert settings == replace(
+        SETTINGS, demand_freqs=("D",), holidays=("2025-01-01",), weekmask="1111110", fill_value=0
+    )
+
+
+@pytest.mark.parametrize("choices", [{"demand_levels": [["date"]]}, {"rank_by": ["date"]}])
+def test_time_column_in_demand_levels_skips_only_affected_analyses(choices):
+    settings = replace(SETTINGS, demand_freqs=("MS",), fill_value=0, **choices)
+    result = run_eda(make_panel([2, 3]), MONTHLY, settings)
+    assert "time column" in result.skipped["demand_levels"]
+    if "rank_by" in choices:
+        assert "time column" in result.skipped["demand_segments"]
+    assert "demand_types" in result.tables
+
+
 def test_analyses_that_cannot_run_are_explained():
     days = pd.bdate_range("2025-01-01", "2025-06-30")
     result = run_eda(pd.DataFrame({"item": "a", "date": days, "y": 1}), MONTHLY, SETTINGS)
@@ -354,6 +497,26 @@ def test_daily_alias_uses_the_calendar_and_missing_days_need_zero_fill():
     assert {"demand_classes", "demand_types"} <= imputed.skipped.keys()
 
 
+def test_segments_are_made_per_ranked_group_and_levels_can_be_chosen():
+    # Two sites take turns, so the customer ships every month but no single series does.
+    schema = replace(MONTHLY, series=("site", "item"))
+    records = make_panel([10] * 12).assign(site=["X", "Y"] * 6)
+    settings = replace(SETTINGS, rank_by=("item",), fill_value=0, demand_freqs=("MS",))
+    result = run_eda(records, schema, settings)
+    assert result.tables["demand_segments"]["segment"].tolist() == ["frequent_large"]
+    assert result.facts["demand_segments"]["n_frequent_large"] == 1
+    levels = result.tables["demand_levels"]
+    assert levels["level"].tolist() == ["site / item", "item", "(total)"]
+    assert levels["frequent_volume_share"].tolist() == [0, 1, 1]
+    # The total stays last when a setting is left out.
+    unranked = run_eda(records, schema, replace(settings, rank_by=(), group_by=("site",)))
+    assert unranked.tables["demand_levels"]["level"].tolist() == ["site / item", "site", "(total)"]
+    chosen = run_eda(records, schema, replace(settings, demand_levels=[["site"]]))
+    assert chosen.tables["demand_levels"]["level"].tolist() == ["site"]
+    unfilled = run_eda(records, schema, replace(settings, fill_value=None))
+    assert {"demand_segments", "demand_levels"} <= unfilled.skipped.keys()
+
+
 def test_negative_shares_are_visible_and_group_codes_stay_exact():
     code = 12345678901234567
     records = pd.concat([make_panel([2, 2], item=code), make_panel([-1, -1], item=2)])
@@ -365,6 +528,9 @@ def test_negative_shares_are_visible_and_group_codes_stay_exact():
     ranking = result.tables["concentration"]
     assert ranking["share"].tolist() == [2, -1]
     assert plots.plot_concentration(ranking).axes[0].get_ylim()[1] >= 2
+    levels = result.tables["demand_levels"]
+    assert levels["frequent_volume_share"].tolist() == [2, 1]
+    assert plots.plot_demand_levels(levels).axes[0].get_xlim()[1] >= 2
     left, right = plots.plot_demand_types(result.tables["demand_types"]).axes[0].get_xlim()
     assert left <= -1 and right >= 2
 
@@ -495,6 +661,7 @@ def test_problems_in_one_analysis_do_not_stop_the_run():
     assert monthly_pattern(records, schema).empty
     assert "positive total" in result.skipped["month_end"]
     assert "clash" in result.skipped["demand_types"]
+    assert "clash" in result.skipped["demand_levels"]
     assert "cannot be joined" in result.skipped["plan_error"]
     assert "trend" in result.tables
 

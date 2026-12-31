@@ -7,8 +7,10 @@ from analysis_library.eda.report import write_report
 from analysis_library.eda.runner import EdaResult, EdaSettings, run_eda
 from analysis_library.eda.series import (
     classify_demand,
+    compare_demand_levels,
     compare_groups,
     concentration,
+    segment_demand,
     summarize_demand_types,
 )
 from analysis_library.eda.trend import (
@@ -25,6 +27,7 @@ __all__ = [
     "EdaSettings",
     "autocorrelation",
     "classify_demand",
+    "compare_demand_levels",
     "compare_groups",
     "component_strength",
     "concentration",
@@ -37,6 +40,7 @@ __all__ = [
     "profile_columns",
     "run_eda",
     "seasonal_strength_limit",
+    "segment_demand",
     "summarize_demand_types",
     "total_by_period",
     "write_report",

@@ -88,6 +88,18 @@ question = "어떤 계열이 희소한가"
 fact = "{n_series:,}개 계열을 {freq} 단위로 분류"
 check = "경계값(ADI 1.32, CV² 0.49)은 출발점입니다. 경계 근처의 계열은 분포를 보고 판단합니다."
 
+[analysis.demand_levels]
+title = "묶는 수준별 희소성"
+question = "묶으면 희소성이 줄어드는가, 어느 수준과 단위로 예측할 것인가"
+fact = "자주 발생하는 계열(smooth, erratic)이 차지하는 물량 비중: {frequent_volume}"
+check = "비중이 크게 오르는 가장 세밀한 수준과 단위를 예측 단위 후보로 봅니다. 묶어서 예측하면 하위 단위로 나누는 방법이 따로 필요하고, 그 오차는 여기에 보이지 않습니다. 수요가 발생한 기간이 하나뿐인 계열은 자주 발생하는 쪽에 넣지 않으므로, 기간이 짧으면 월 단위 비중이 낮게 나올 수 있습니다."
+
+[analysis.demand_segments]
+title = "수요 빈도와 물량"
+question = "희소한 대상(고객 등)이 물량으로도 중요한가"
+fact = "{n_groups:,}개를 {freq} 단위로 구분('많이'의 기준은 누적 물량 {volume_cut:.0%}, 괄호는 물량 비중). 자주·많이 {n_frequent_large:,}개({share_frequent_large:.1%}), 자주·적게 {n_frequent_small:,}개({share_frequent_small:.1%}), 뜸하게·많이 {n_infrequent_large:,}개({share_infrequent_large:.1%}), 뜸하게·적게 {n_infrequent_small:,}개({share_infrequent_small:.1%}), 한 기간에만 수요 발생 {n_too_few:,}개({share_too_few:.1%}), 수요 없음 {n_no_demand:,}개({share_no_demand:.1%})"
+check = "'많이'는 물량이 큰 순서로 더해 기준에 이를 때까지의 대상이고, 기준에 걸친 대상과 물량이 같은 대상도 넣습니다. 뜸하게·많이 발생하는 대상은 통계 예측만으로 맞히기 어려우므로 계획이나 담당자 확인으로 보완할지 정합니다. 거래가 끊긴 대상도 뜸한 것으로 나올 수 있으니 마지막 발생 시점을 확인합니다."
+
 [analysis.concentration]
 title = "물량 쏠림"
 question = "물량이 누구에게 몰려 있는가"

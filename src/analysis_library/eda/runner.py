@@ -13,9 +13,13 @@ from analysis_library.eda.month_end import month_end_share, monthly_pattern
 from analysis_library.eda.profile import profile_columns
 from analysis_library.eda.relation import lagged_correlation, plan_error
 from analysis_library.eda.series import (
+    DEFAULT_VOLUME_CUT,
+    DEMAND_SEGMENTS,
     classify_demand,
+    compare_demand_levels,
     compare_groups,
     concentration,
+    segment_demand,
     summarize_demand_types,
 )
 from analysis_library.eda.trend import (
@@ -60,6 +64,12 @@ class EdaSettings:
         weekmask: Working days from Monday to Sunday, where 1 is a working day.
         fill_value: Set to 0 only if a period without records means no demand.
             Demand classification is skipped unless this is zero.
+        demand_levels: Columns that identify a series at each level of aggregation
+            to compare, such as ``(("customer",), ("region",), ())``, where the empty
+            entry is the total. Columns outside ``schema.series`` are allowed.
+            Exclude the time, target and result names of :func:`classify_demand`.
+            The default levels are ``schema.series``, ``rank_by``, ``group_by`` and
+            the total.
     """
 
     season_length: int
@@ -73,6 +83,7 @@ class EdaSettings:
     holidays: tuple[date | str, ...] = ()
     weekmask: str = DEFAULT_WEEKMASK
     fill_value: float | None = None
+    demand_levels: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass
@@ -155,6 +166,8 @@ def run_eda(
     )
     _run(result, "demand_types", lambda: _demand_types(records, schema, settings))
     _run(result, "demand_classes", lambda: _demand_classes(panel, schema, settings))
+    _run(result, "demand_levels", lambda: _demand_levels(records, schema, settings))
+    _run(result, "demand_segments", lambda: _demand_segments(records, schema, settings))
     _run(result, "concentration", lambda: _concentration(panel, schema, settings))
     _run(result, "plan_error", lambda: _plan_error(panel, companions, schema, plan, ()))
     _run(
@@ -373,6 +386,47 @@ def _demand_classes(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSetti
     _require_filled(settings)
     table = classify_demand(panel, schema, **_calendar(schema.freq, settings))
     return table, {"n_series": len(table), "freq": schema.freq}
+
+
+def _demand_levels(records: pd.DataFrame, schema: PanelSchema, settings: EdaSettings) -> Outcome:
+    """Classify demand at several levels to see whether grouping series helps."""
+    _require_filled(settings)
+    if not settings.demand_freqs:
+        raise InvalidInputError("demand_freqs is not set")
+    # An unset choice would otherwise stand for the total and put it out of order.
+    defaults = (schema.series, settings.rank_by, settings.group_by)
+    table = compare_demand_levels(
+        records,
+        schema,
+        levels=settings.demand_levels or (*filter(None, defaults), ()),
+        freqs=settings.demand_freqs,
+        weekmask=settings.weekmask,
+        holidays=settings.holidays,
+    )
+    shares = [
+        f"{level} "
+        + ", ".join(
+            f"{freq} {'-' if pd.isna(share) else format(share, '.0%')}"
+            for freq, share in zip(rows["freq"], rows["frequent_volume_share"], strict=True)
+        )
+        for level, rows in table.groupby("level", sort=False)
+    ]
+    return table, {"frequent_volume": "; ".join(shares)}
+
+
+def _demand_segments(records: pd.DataFrame, schema: PanelSchema, settings: EdaSettings) -> Outcome:
+    """Segment the ranked groups, such as customers, rather than the finest series."""
+    _require_filled(settings)
+    by_group = replace(schema, series=_required(settings, "rank_by"))
+    panel = build_panel(records, by_group, fill_value=settings.fill_value)
+    classes = classify_demand(panel, by_group, **_calendar(schema.freq, settings))
+    table = segment_demand(classes)
+    facts = {"n_groups": len(table), "freq": schema.freq, "volume_cut": DEFAULT_VOLUME_CUT}
+    for name in DEMAND_SEGMENTS:
+        chosen = table["segment"] == name
+        facts[f"n_{name}"] = int(chosen.sum())
+        facts[f"share_{name}"] = table.loc[chosen, "volume_share"].sum()
+    return table, facts
 
 
 def _concentration(panel: pd.DataFrame, schema: PanelSchema, settings: EdaSettings) -> Outcome:

@@ -48,6 +48,10 @@ Comparing series
 
 .. autofunction:: summarize_demand_types
 
+.. autofunction:: segment_demand
+
+.. autofunction:: compare_demand_levels
+
 .. autofunction:: concentration
 
 .. autofunction:: compare_groups

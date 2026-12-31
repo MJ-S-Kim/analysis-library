@@ -42,10 +42,10 @@ def build_panel(
         The series, time and target columns, sorted by series and time.
 
     Raises:
-        InvalidInputError: If columns are missing or have a wrong type, values
-            are null or infinite, ``fill_value`` is not finite, or
-            ``schema.freq`` does not describe periods stamped with their first
-            day.
+        InvalidInputError: If columns are missing or have a wrong type, the
+            time or target is also a series column, values are null or infinite,
+            ``fill_value`` is not finite, or ``schema.freq`` does not describe
+            periods stamped with their first day.
 
     Examples:
         >>> import pandas as pd
@@ -147,6 +147,8 @@ def _validate_records(records: pd.DataFrame, schema: PanelSchema) -> None:
     """Check that the records can be aggregated without losing rows."""
     if not schema.series:
         raise InvalidInputError("schema.series must name at least one column")
+    if schema.time in schema.series:
+        raise InvalidInputError(f"the time column {schema.time!r} cannot identify a series")
     if schema.target in schema.keys:
         raise InvalidInputError("the target cannot be a key column")
     missing = sorted({*schema.keys, schema.target} - set(records.columns))

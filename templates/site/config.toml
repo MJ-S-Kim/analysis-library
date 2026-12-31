@@ -84,6 +84,12 @@ freq = "D"
 # Series columns to compare, such as a warehouse, and to rank, such as a customer.
 # group_by = ["TODO"]
 # rank_by = ["TODO"]
+# Levels of aggregation at which to judge how rare demand is, from fine to coarse. The
+# empty entry is the total. Columns returned by load() can be outside schema.series,
+# such as a customer group. Exclude the time, target and classify_demand result names
+# such as "type" and "volume". Without this line, the levels are schema.series, rank_by,
+# group_by and the total.
+# demand_levels = [["TODO"], ["TODO"], []]
 # Public holidays. Without them, month-end business days are counted wrongly. Sites in
 # different countries need separate runs.
 # holidays = [2026-01-01]

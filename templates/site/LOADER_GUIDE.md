@@ -167,6 +167,8 @@
   analyses done : 11
   skipped       : demand_types (demand classification requires fill_value=0 for missing periods)
   skipped       : demand_classes (demand classification requires fill_value=0 for missing periods)
+  skipped       : demand_levels (demand classification requires fill_value=0 for missing periods)
+  skipped       : demand_segments (demand classification requires fill_value=0 for missing periods)
   skipped       : plan_error (no plan given)
   skipped       : plan_error_by_month (no plan given)
   skipped       : drivers (no drivers given)

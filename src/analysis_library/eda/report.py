@@ -90,6 +90,8 @@ def _chart_functions(result: EdaResult) -> dict[str, Callable]:
             tables["group_monthly_pattern"], column_names(result.settings.group_by)
         ),
         "demand_types": lambda: plots.plot_demand_types(tables["demand_types"]),
+        "demand_levels": lambda: plots.plot_demand_levels(tables["demand_levels"]),
+        "demand_segments": lambda: plots.plot_demand_segments(tables["demand_segments"]),
         "concentration": lambda: plots.plot_concentration(tables["concentration"]),
         "plan_error_by_month": lambda: plots.plot_plan_error(tables["plan_error_by_month"]),
     }

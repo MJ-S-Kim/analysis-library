@@ -172,6 +172,102 @@ def plot_demand_types(types: pd.DataFrame) -> Figure:
     return figure
 
 
+def plot_demand_levels(levels: pd.DataFrame) -> Figure:
+    """Compare how much is in frequent demand per level of aggregation and frequency.
+
+    Args:
+        levels: Output of :func:`analysis_library.eda.compare_demand_levels`.
+    """
+    freqs = list(levels["freq"].unique())
+    names = list(reversed(levels["level"].unique()))  # The first level is drawn at the top.
+    height = max(_HEIGHT, 0.6 * len(names) + 1.5)
+    figure, all_axes = _figure(
+        "Share in frequent demand (smooth or erratic)", 1, len(freqs), height, share_y=True
+    )
+    position = range(len(names))
+    for axes, freq in zip(all_axes, freqs, strict=True):
+        table = levels[levels["freq"] == freq].set_index("level").loc[names]
+        volume = table["frequent_volume_share"]
+        axes.barh(
+            [p + 0.2 for p in position],
+            table["frequent_series_share"],
+            0.34,
+            color=_MAIN,
+            label="series",
+        )
+        bars = axes.barh([p - 0.2 for p in position], volume, 0.34, color=_CONTRAST, label="volume")
+        for bar, missing in zip(bars, volume.isna(), strict=True):
+            if missing:
+                axes.text(0, bar.get_y(), "N/A", color=_CONTRAST, fontsize=9, va="bottom")
+        axes.set_yticks(position, names, parse_math=False)
+        # Net returns can put shares outside the usual range. NaN is ignored by min and max.
+        axes.set_xlim(min(0, volume.fillna(0).min()), max(1, volume.fillna(0).max()))
+        axes.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+        axes.set_title(freq, loc="left", fontsize=9, color=_TEXT)
+        axes.grid(axis="y", visible=False)
+        axes.grid(axis="x", color=_GRID, linewidth=0.8)
+    _legend(all_axes[-1])
+    return figure
+
+
+def plot_demand_segments(segments: pd.DataFrame) -> Figure:
+    """Draw how often each series has demand against its volume.
+
+    Series without a positive net volume have no place on the logarithmic axis.
+    The title says how many are left out.
+
+    Args:
+        segments: Output of :func:`analysis_library.eda.segment_demand`.
+    """
+    shown = segments[(segments["volume"] > 0) & segments["active_share"].notna()]
+    title = "Demand frequency and volume per series"
+    if len(shown) < len(segments):
+        title += f" ({len(segments) - len(shown)} with nonpositive net volume omitted)"
+    figure, (axes,) = _figure(title)
+    frequent = shown["segment"].str.startswith("frequent")
+    single = shown["segment"] == "too_few"
+    groups = {
+        "frequent": (frequent, _MAIN, "o"),
+        "infrequent": (~frequent & ~single, _CONTRAST, "^"),
+        "one active period": (single, _MUTED, "x"),
+    }
+    for label, (chosen, color, marker) in groups.items():
+        if chosen.any():
+            points = shown[chosen]
+            axes.scatter(
+                points["active_share"],
+                points["volume"],
+                s=28,
+                color=color,
+                marker=marker,
+                alpha=0.7,
+                label=f"{label} ({len(points)})",
+            )
+    axes.axhline(
+        shown.loc[shown["large"], "volume"].min(),
+        color=_MUTED,
+        linewidth=1,
+        label="large at or above this line",
+    )
+    axes.set_yscale("log")
+    axes.tick_params(axis="y", which="minor", length=0)
+    axes.yaxis.set_major_formatter(FuncFormatter(_compact))
+    axes.set_xlim(0, _SHARE_TOP)
+    axes.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    axes.set_xlabel("share of periods with demand, since the first demand")
+    axes.set_ylabel("total volume (log scale)", color=_MUTED, fontsize=9)
+    # Leave a separate row for the legend below the count of omitted series.
+    axes.legend(
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1),
+        ncols=len(groups) + 1,
+        frameon=False,
+        fontsize=9,
+        labelcolor=_TEXT,
+    )
+    return figure
+
+
 def plot_concentration(ranking: pd.DataFrame) -> Figure:
     """Draw the cumulative share of volume over the ranked groups.
 
